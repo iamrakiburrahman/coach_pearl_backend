@@ -130,7 +130,12 @@ class AdminTokenObtainPairSerializer(TokenObtainPairSerializer):
             pass
 
         data = super().validate(attrs)
-        data['role'] = self.user.role
+        if not isinstance(self.user, User):
+            raise serializers.ValidationError({'detail': 'Authentication failed.'})
+        role = self.user.role
+        if role is None:
+            role = str(User.Roles.ADMIN) if (self.user.is_staff or self.user.is_superuser) else ''
+        data['role'] = role
         data['email'] = self.user.email
         return data
 
@@ -865,9 +870,15 @@ class DashboardReportSerializer(serializers.ModelSerializer):
                         author_avatar = None
                         author_email = None
                     else:
-                        author_name = getattr(getattr(author_user, 'profile', None), 'full_name', None) or (author_user.email if author_user else "Unknown")
-                        author_avatar = build_absolute_avatar_url(author_user.profile.avatar, self.context) if getattr(getattr(author_user, 'profile', None), 'avatar', None) else None
-                        author_email = author_user.email if author_user else None
+                        author_name = "Unknown"
+                        author_avatar = None
+                        author_email = None
+                        if author_user:
+                            profile = getattr(author_user, 'profile', None)
+                            author_name = (profile.full_name if profile and profile.full_name else None) or author_user.email
+                            if profile and profile.avatar:
+                                author_avatar = build_absolute_avatar_url(profile.avatar, self.context)
+                            author_email = author_user.email
 
                     group_id = None
                     try:

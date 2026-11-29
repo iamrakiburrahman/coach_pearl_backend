@@ -1,4 +1,6 @@
 {
     "typeCheckingMode": "basic",
-    "extraPaths": ["."]
+    "extraPaths": ["."],
+    "venvPath": ".",
+    "venv": "venv"
 }
