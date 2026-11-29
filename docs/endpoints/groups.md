@@ -918,7 +918,11 @@ Success example (201 Created):
 
 ### Description
 
-Retrieves a list of reports submitted in this group. Accessible only to group admins/owners.
+Retrieves a paginated list of reports submitted in this group. Accessible only to group admins/owners. Defaults to pending reports so resolved reports clear from the active queue.
+
+### Query Parameters
+
+- `status` (string, optional): Filter by status (`PENDING` default, `RESOLVED`, or `ALL`).
 
 ---
 
@@ -926,7 +930,7 @@ Retrieves a list of reports submitted in this group. Accessible only to group ad
 
 ### Description
 
-Resolves a report with a resolution message. Accessible only to group admins/owners.
+Resolves a report with an optional resolution message (defaults to `"Resolved by group admin."` if omitted). Accessible only to group admins/owners.
 
 ### Request Payload Reference
 

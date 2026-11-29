@@ -87,18 +87,34 @@ def update_group_post(group_post, caption=None, is_anonymous=None):
 
 def delete_group_post(group_post):
     """
-    Deletes the GroupPost and the underlying Post.
+    Deletes the GroupPost and the underlying Post, auto-resolving any pending
+    group reports tied to that post.
     """
     with transaction.atomic():
         post = group_post.post
+        GroupReport.objects.filter(
+            group=group_post.group,
+            post=post,
+            status='PENDING'
+        ).update(
+            status='RESOLVED',
+            resolution_message='Reported post deleted by group admin.',
+            resolved_at=timezone.now()
+        )
         group_post.delete()
         post.delete()
 
 
-def report_user_to_admin(reporter, group, reported_user, reason, details=None):
+def report_user_to_admin(reporter, group, reported_user=None, reason=None, details=None, post=None):
     """
-    Reports a user in a group to the group admins.
+    Reports a user or post in a group to the group admins.
     """
+    if not reported_user and post is not None:
+        reported_user = getattr(post, 'user', None)
+
+    if not reported_user:
+        raise ValidationError({"reported_user": "This field is required."})
+
     if reporter == reported_user:
         raise ValidationError("You cannot report yourself.")
 
@@ -114,6 +130,7 @@ def report_user_to_admin(reporter, group, reported_user, reason, details=None):
         reporter=reporter,
         group=group,
         reported_user=reported_user,
+        post=post,
         reason=reason,
         details=details,
         status='PENDING'

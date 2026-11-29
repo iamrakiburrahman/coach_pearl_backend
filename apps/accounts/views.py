@@ -27,8 +27,7 @@ class RegisterView(GenericAPIView):
     serializer_class = RegisterSerializer
 
     def post(self, request):
-        if self.serializer_class:
-            serializer = self.serializer_class(data=request.data)
+        serializer = self.get_serializer(data=request.data)
         if serializer.is_valid():
             user = serializer.save()
 
@@ -49,8 +48,7 @@ class VerifyEmailView(GenericAPIView):
 
     def post(self, request):
         try:
-            if self.serializer_class:
-                serializer = self.serializer_class(data=request.data)
+            serializer = self.get_serializer(data=request.data)
             if not serializer.is_valid():
                 return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             email = serializer.validated_data.get('email')
@@ -82,8 +80,7 @@ class PasswordResetConfirmView(GenericAPIView):
 
     def post(self, request):
         try:
-            if self.serializer_class:
-                serializer = self.serializer_class(data=request.data)
+            serializer = self.get_serializer(data=request.data)
             if not serializer.is_valid():
                 return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -191,8 +188,7 @@ class ChangePasswordView(GenericAPIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        if self.serializer_class:
-            serializer = self.serializer_class(data=request.data)
+        serializer = self.get_serializer(data=request.data)
         if serializer.is_valid():
             user = request.user
             if not user:

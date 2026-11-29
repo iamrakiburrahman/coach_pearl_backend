@@ -9,7 +9,7 @@ from .services.posts import (
     get_my_posts, get_friend_posts, get_global_posts, get_post_by_id,
     toggle_post_like, get_post_comments, create_post_comment,
     get_comment_replies, create_comment_reply,
-    get_comment_by_id, delete_comment
+    get_comment_by_id, delete_comment, delete_post
 )
 from .services.stories import (
     get_my_stories, get_friend_stories, get_story_by_id
@@ -64,9 +64,12 @@ class PostRetrieveUpdateDestroyView(RetrieveUpdateDestroyAPIView):
     def get_object(self):
         pk = self.kwargs.get('pk')
         post = get_post_by_id(pk, user=self.request.user)
-        if self.request.method not in ('GET', 'HEAD', 'OPTIONS') and post.user != self.request.user:
+        if self.request.method in ('PUT', 'PATCH') and post.user != self.request.user:
             raise PermissionDenied("You do not have permission to modify this post.")
         return post
+
+    def perform_destroy(self, instance):
+        delete_post(instance, user=self.request.user)
 
     def get_queryset(self):
         return Post.objects.all()

@@ -1,15 +1,13 @@
-from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework.test import APITestCase
 from rest_framework import status
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from datetime import timedelta
+from apps.accounts.models import User
 from apps.social.models import Story, Post, Comment
 from apps.friends.models import Friendship
 import uuid
-
-User = get_user_model()
 
 class StoriesAPITest(APITestCase):
     def setUp(self):
@@ -446,6 +444,35 @@ class PostLikesAndCommentsAPITest(APITestCase):
         res = self.client.delete(url)
         self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(Comment.objects.filter(id=comment.id).exists())
+
+    def test_delete_post_in_group_by_group_owner_or_admin(self):
+        from apps.groups.models import Group, GroupPost, GroupMembership, MembershipRole
+        group_owner = User.objects.create_user(email="post_grp_owner@example.com", password="password123")
+        group_admin = User.objects.create_user(email="post_grp_admin@example.com", password="password123")
+        regular_member = User.objects.create_user(email="post_grp_member@example.com", password="password123")
+        group = Group.objects.create(name="Moderated Posts Group", owner=group_owner)
+        GroupMembership.objects.create(group=group, user=group_owner, role=MembershipRole.OWNER)
+        GroupMembership.objects.create(group=group, user=group_admin, role=MembershipRole.ADMIN)
+        GroupMembership.objects.create(group=group, user=regular_member, role=MembershipRole.MEMBER)
+
+        GroupPost.objects.create(group=group, post=self.post, is_approved=True)
+        url = reverse('post-detail', kwargs={'pk': self.post.id})
+
+        # Regular member cannot delete someone else's group post
+        self.client.force_authenticate(user=regular_member)
+        get_member = self.client.get(url)
+        self.assertFalse(get_member.data['is_group_admin'])
+        self.assertFalse(get_member.data['can_delete'])
+        self.assertEqual(self.client.delete(url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Group admin cannot edit someone else's post, but CAN delete it
+        self.client.force_authenticate(user=group_admin)
+        get_admin = self.client.get(url)
+        self.assertTrue(get_admin.data['is_group_admin'])
+        self.assertTrue(get_admin.data['can_delete'])
+        self.assertEqual(self.client.patch(url, {"caption": "Tamper"}).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.delete(url).status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Post.objects.filter(id=self.post.id).exists())
 
 
 class PostListFilterAPITest(APITestCase):

@@ -100,6 +100,7 @@ class GroupReport(models.Model):
     reporter = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='submitted_group_reports')
     group = models.ForeignKey(Group, on_delete=models.CASCADE, related_name='reports')
     reported_user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='received_group_reports', null=True, blank=True)
+    post = models.ForeignKey('social.Post', on_delete=models.SET_NULL, null=True, blank=True, related_name='group_reports')
     reason = models.CharField(max_length=255)
     details = models.TextField(blank=True, null=True)
     status = models.CharField(max_length=50, default='PENDING')

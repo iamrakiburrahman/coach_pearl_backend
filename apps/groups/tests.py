@@ -875,5 +875,93 @@ class GroupJoinRequestAPITests(APITestCase):
             1
         )
 
+    def test_private_group_members_list_access_and_privacy_toggle(self):
+        members_url = reverse('group-members-list', kwargs={'pk': self.private_group.id})
+
+        # Non-member cannot list private group members
+        self.client.force_authenticate(user=self.stranger)
+        resp_stranger = self.client.get(members_url)
+        self.assertEqual(resp_stranger.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Approved member/admin CAN list private group members
+        self.client.force_authenticate(user=self.admin)
+        resp_admin = self.client.get(members_url)
+        self.assertEqual(resp_admin.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_admin.data['count'], 2)
+
+        # Owner switches privacy to lowercase "public" -> normalized to PUBLIC
+        detail_url = reverse('group-retrieve-update-destroy', kwargs={'pk': self.private_group.id})
+        self.client.force_authenticate(user=self.owner)
+        patch_resp = self.client.patch(detail_url, {'privacy': 'public'}, format='json')
+        self.assertEqual(patch_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_resp.data['privacy'], PrivacyLevel.PUBLIC)
+        self.assertTrue(patch_resp.data['is_admin'])
+        self.assertTrue(patch_resp.data['is_member'])
+
+        # Now any authenticated user can view members
+        self.client.force_authenticate(user=self.stranger)
+        resp_public = self.client.get(members_url)
+        self.assertEqual(resp_public.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_public.data['count'], 2)
+
+    def test_group_reports_clear_after_resolve_and_post_deletion(self):
+        # Create two pending reports (one linked to a post)
+        post = Post.objects.create(user=self.applicant, caption="Reported group post")
+        GroupPost.objects.create(group=self.private_group, post=post, is_approved=True)
+        GroupMembership.objects.create(group=self.private_group, user=self.applicant, role=MembershipRole.MEMBER)
+
+        report_user = GroupReport.objects.create(
+            reporter=self.applicant,
+            group=self.private_group,
+            reported_user=self.admin,
+            reason="Spam"
+        )
+        report_post = GroupReport.objects.create(
+            reporter=self.admin,
+            group=self.private_group,
+            reported_user=self.applicant,
+            post=post,
+            reason="Abusive post"
+        )
+
+        reports_url = reverse('group-report-list-create', kwargs={'group_id': self.private_group.id})
+        self.client.force_authenticate(user=self.owner)
+
+        # Default list shows both pending reports
+        list_resp = self.client.get(reports_url)
+        self.assertEqual(list_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(list_resp.data['count'], 2)
+
+        # Resolve report_user without requiring a custom message -> cleared from default list
+        resolve_url = reverse('group-report-resolve', kwargs={'pk': report_user.id})
+        res_resp = self.client.post(resolve_url, {}, format='json')
+        self.assertEqual(res_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_resp.data['status'], 'RESOLVED')
+
+        after_resolve_list = self.client.get(reports_url)
+        self.assertEqual(after_resolve_list.data['count'], 1)
+        self.assertEqual(after_resolve_list.data['results'][0]['id'], str(report_post.id))
+
+        # Status=RESOLVED and ALL filters still work
+        self.assertEqual(self.client.get(f"{reports_url}?status=RESOLVED").data['count'], 1)
+        self.assertEqual(self.client.get(f"{reports_url}?status=ALL").data['count'], 2)
+
+        # Group admin deletes the reported post via /api/v1/social/posts/<id>/ -> allowed & auto-resolves report_post
+        self.client.force_authenticate(user=self.admin)
+        social_post_url = reverse('post-detail', kwargs={'pk': post.id})
+        detail_resp = self.client.get(social_post_url)
+        self.assertEqual(detail_resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(detail_resp.data['is_group_admin'])
+        self.assertTrue(detail_resp.data['can_delete'])
+
+        del_resp = self.client.delete(social_post_url)
+        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Post.objects.filter(id=post.id).exists())
+
+        report_post.refresh_from_db()
+        self.assertEqual(report_post.status, 'RESOLVED')
+        self.assertEqual(self.client.get(reports_url).data['count'], 0)
+
+
 
 

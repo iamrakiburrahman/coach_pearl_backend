@@ -47,7 +47,8 @@ class GroupListCreateView(generics.ListCreateAPIView):
         user = self.request.user
         group = serializer.save()
         group.owner = user
-        group.save()
+        group.member_count = 1
+        group.save(update_fields=['owner', 'member_count'])
         GroupMembership.objects.create(group=group, user=self.request.user, role=MembershipRole.OWNER)
 
 
@@ -108,13 +109,20 @@ class LeaveGroupView(generics.DestroyAPIView):
 
 class GroupMembersListView(generics.ListAPIView):
     serializer_class = GroupMembershipSerializer
-    permission_classes = [permissions.IsAuthenticated, IsGroupMember]
+    permission_classes = [permissions.IsAuthenticated]
     pagination_class = DefaultPagination
 
     def get_queryset(self):
         group_id = self.kwargs.get('pk')
         group = generics.get_object_or_404(Group, pk=group_id)
-        return GroupMembership.objects.filter(group=group)
+        privacy = str(group.privacy or 'PUBLIC').strip().upper()
+        if privacy != 'PUBLIC':
+            user = self.request.user
+            is_member = group.memberships.filter(user=user).exists()
+            is_owner = group.owner_id == user.id
+            if not (is_member or is_owner):
+                raise exceptions.PermissionDenied("You must be a member of this group to view members.")
+        return GroupMembership.objects.filter(group=group).select_related('user', 'user__profile').order_by('joined_at')
 
 
 class GroupPostListCreateView(generics.ListCreateAPIView):
@@ -241,15 +249,40 @@ class GroupReportListCreateView(generics.ListCreateAPIView):
         if not (is_owner or is_admin):
             raise exceptions.PermissionDenied("Only group admins or owners can view reports.")
 
-        return GroupReport.objects.filter(group=group).select_related('reporter', 'reported_user').order_by('-created_at')
+        queryset = GroupReport.objects.filter(group=group).select_related(
+            'reporter', 'reported_user', 'post'
+        )
+        status_filter = self.request.query_params.get('status', 'PENDING')
+        if status_filter and status_filter.upper() != 'ALL':
+            queryset = queryset.filter(status__iexact=status_filter.strip())
+
+        return queryset.order_by('-created_at')
 
     def perform_create(self, serializer):
         group_id = self.kwargs.get('group_id')
         group = generics.get_object_or_404(Group, pk=group_id)
         reported_user_id = self.request.data.get('reported_user')
-        if not reported_user_id:
+        post_ref = self.request.data.get('post') or self.request.data.get('post_id')
+
+        post_obj = None
+        if post_ref:
+            from apps.social.models import Post
+            post_obj = Post.objects.filter(id=post_ref).select_related('user').first()
+            if not post_obj:
+                gp = GroupPost.objects.filter(id=post_ref, group=group).select_related('post', 'post__user').first()
+                if gp:
+                    post_obj = gp.post
+            if not post_obj:
+                raise exceptions.ValidationError({"post": "Post not found."})
+
+        reported_user = None
+        if reported_user_id:
+            reported_user = generics.get_object_or_404(User, pk=reported_user_id)
+        elif post_obj and post_obj.user:
+            reported_user = post_obj.user
+        else:
             raise exceptions.ValidationError({"reported_user": "This field is required."})
-        reported_user = generics.get_object_or_404(User, pk=reported_user_id)
+
         reason = self.request.data.get('reason')
         if not reason:
             raise exceptions.ValidationError({"reason": "This field is required."})
@@ -260,7 +293,8 @@ class GroupReportListCreateView(generics.ListCreateAPIView):
             group=group,
             reported_user=reported_user,
             reason=reason,
-            details=details
+            details=details,
+            post=post_obj
         )
         serializer.instance = report
 
@@ -272,9 +306,7 @@ class ResolveGroupReportView(generics.GenericAPIView):
     def post(self, request, *args, **kwargs):
         report_id = self.kwargs.get('pk')
         report = generics.get_object_or_404(GroupReport, pk=report_id)
-        resolution_message = request.data.get('resolution_message')
-        if not resolution_message:
-            raise exceptions.ValidationError({"resolution_message": "This field is required."})
+        resolution_message = (request.data.get('resolution_message') or '').strip() or "Resolved by group admin."
 
         report = resolve_group_report(
             report=report,

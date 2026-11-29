@@ -3,6 +3,7 @@ from .models import Post, PostMedia, Story, Like, Comment
 from apps.user.serializers import SimpleUserProfileSerializer
 from apps.accounts.serializers import SimpleUserSerializer
 from .services.file_type import is_supported_file_type
+from .services.posts import is_user_group_admin_for_post
 
 from apps.groups.services.anonymous import get_author_representation, resolve_group_for_comment
 
@@ -18,11 +19,20 @@ class PostSerializer(serializers.ModelSerializer):
     author = serializers.SerializerMethodField()
     is_anonymous = serializers.SerializerMethodField()
     is_owner = serializers.SerializerMethodField()
+    is_group_admin = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
 
     class Meta:
         model = Post
-        fields = ['id', 'user', 'author', 'caption', 'media', 'like_count', 'comment_count', 'is_anonymous', 'is_owner', 'created_at']
-        read_only_fields = ['id', 'user', 'author', 'is_anonymous', 'is_owner', 'created_at']
+        fields = [
+            'id', 'user', 'author', 'caption', 'media', 'like_count',
+            'comment_count', 'is_anonymous', 'is_owner', 'is_group_admin',
+            'can_delete', 'created_at'
+        ]
+        read_only_fields = [
+            'id', 'user', 'author', 'is_anonymous', 'is_owner',
+            'is_group_admin', 'can_delete', 'created_at'
+        ]
 
     def _get_anonymous_group_post(self, instance):
         if hasattr(instance, '_anonymous_group_post'):
@@ -66,6 +76,14 @@ class PostSerializer(serializers.ModelSerializer):
             return False
         return instance.user_id == request.user.id
 
+    def get_is_group_admin(self, instance) -> bool:
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        return is_user_group_admin_for_post(instance, user)
+
+    def get_can_delete(self, instance) -> bool:
+        return self.get_is_owner(instance) or self.get_is_group_admin(instance)
+
     def to_representation(self, instance):
         ret = super().to_representation(instance)
         if self.get_is_anonymous(instance):
@@ -73,7 +91,6 @@ class PostSerializer(serializers.ModelSerializer):
         return ret
 
 class CommentSerializer(serializers.ModelSerializer):
-    parent = serializers.PrimaryKeyRelatedField(queryset=Comment.objects.all(), required=False, allow_null=True)
     user = SimpleUserSerializer(read_only=True)
     author = serializers.SerializerMethodField()
     is_anonymous = serializers.BooleanField(required=False, default=False)
@@ -85,6 +102,7 @@ class CommentSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'post', 'author', 'is_owner', 'created_at']
         extra_kwargs = {
             'user': {'required': False},
+            'parent': {'required': False, 'allow_null': True},
             'is_anonymous': {'required': False},
         }
 

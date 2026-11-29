@@ -3,11 +3,54 @@ from typing import Optional, Union, Tuple
 from django.db import transaction
 from django.db.models import QuerySet, Q, Prefetch
 from rest_framework.exceptions import NotFound, ValidationError, PermissionDenied
+from django.utils import timezone
 from apps.accounts.models import User
 from apps.friends.services.friends import get_friends, get_blocked_user_ids, is_blocked_bidirectional
 from apps.social.models import Post, Like, Comment
-from apps.groups.models import GroupPost, AnonymousIdentity, MembershipRole
+from apps.groups.models import GroupPost, GroupReport, AnonymousIdentity, MembershipRole
 from apps.groups.services.anonymous import get_or_create_anonymous_identity
+
+
+def is_user_group_admin_for_post(post: Post, user: Optional[User]) -> bool:
+    """
+    Returns True if `post` belongs to a Group and `user` is an OWNER or ADMIN of that group.
+    """
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+
+    group_post = getattr(post, '_resolved_group_post', None)
+    if not group_post:
+        group_post = GroupPost.objects.filter(post=post).select_related('group').first()
+    if not group_post or not group_post.group:
+        return False
+
+    group = group_post.group
+    if group.owner_id == user.id:
+        return True
+    return group.memberships.filter(
+        user=user, role__in=[MembershipRole.OWNER, MembershipRole.ADMIN]
+    ).exists()
+
+
+def delete_post(post: Post, user: User) -> None:
+    """
+    Deletes a post if `user` is the post author or an owner/admin of the group
+    that contains the post. Auto-resolves any pending GroupReports linked to it.
+    """
+    is_author = post.user_id == user.id
+    if not (is_author or is_user_group_admin_for_post(post, user)):
+        raise PermissionDenied("You do not have permission to delete this post.")
+
+    with transaction.atomic():
+        GroupReport.objects.filter(
+            post=post,
+            status='PENDING'
+        ).update(
+            status='RESOLVED',
+            resolution_message='Reported post deleted by group admin.',
+            resolved_at=timezone.now()
+        )
+        post.delete()
 
 
 def get_my_posts(user: User) -> QuerySet[Post]:
@@ -302,17 +345,7 @@ def delete_comment(comment: Comment, user: User) -> None:
     is_comment_author = comment.user_id == user.id
     is_post_author = comment.post.user_id == user.id
 
-    is_group_owner = False
-    is_group_admin = False
-    group_post = GroupPost.objects.filter(post=comment.post).select_related('group').first()
-    if group_post:
-        group = group_post.group
-        is_group_owner = group.owner_id == user.id
-        is_group_admin = group.memberships.filter(
-            user=user, role__in=[MembershipRole.OWNER, MembershipRole.ADMIN]
-        ).exists()
-
-    if not (is_comment_author or is_post_author or is_group_owner or is_group_admin):
+    if not (is_comment_author or is_post_author or is_user_group_admin_for_post(comment.post, user)):
         raise PermissionDenied("You do not have permission to delete this comment.")
 
     post = comment.post
