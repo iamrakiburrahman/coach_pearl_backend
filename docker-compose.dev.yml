@@ -1,0 +1,29 @@
+services:
+  db:
+    ports:
+      - "5432:5432"
+
+  redis:
+    ports:
+      - "6382:6379"
+
+  web:
+    command: ["python", "manage.py", "runserver", "0.0.0.0:8000"]
+    environment:
+      - DEBUG=True
+    volumes:
+      - .:/app
+      - static_volume:/app/staticfiles
+      - media_volume:/app/media
+    ports:
+      - "8000:8000"
+
+  bidding_scheduler:
+    environment:
+      - DEBUG=True
+    volumes:
+      - .:/app
+
+  nginx:
+    ports:
+      - "8080:80"

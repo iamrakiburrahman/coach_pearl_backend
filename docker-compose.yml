@@ -1,0 +1,153 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: coach_pearl_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-coach_pearl}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-coach_pearl}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - coach_network
+
+  redis:
+    image: redis:7-alpine
+    container_name: coach_pearl_redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - coach_network
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: coach_pearl_web
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - DATABASE_TYPE=postgres
+      - POSTGRES_DB=${POSTGRES_DB:-coach_pearl}
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
+      - POSTGRES_HOST=db
+      - POSTGRES_PORT=5432
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - RUN_MIGRATIONS=${RUN_MIGRATIONS:-true}
+      - RUN_COLLECTSTATIC=${RUN_COLLECTSTATIC:-true}
+    volumes:
+      - static_volume:/app/staticfiles
+      - media_volume:/app/media
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - coach_network
+
+  bidding_scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: coach_pearl_bidding_scheduler
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - DATABASE_TYPE=postgres
+      - POSTGRES_DB=${POSTGRES_DB:-coach_pearl}
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
+      - POSTGRES_HOST=db
+      - POSTGRES_PORT=5432
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - RUN_MIGRATIONS=false
+      - RUN_COLLECTSTATIC=false
+    command: ["python", "manage.py", "process_bidding_cycles", "--loop", "--interval", "60"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      web:
+        condition: service_started
+    networks:
+      - coach_network
+
+  nginx:
+    build:
+      context: .
+      dockerfile: docker/nginx/Dockerfile
+    container_name: coach_pearl_nginx
+    restart: unless-stopped
+    ports:
+      - "${PORT:-80}:80"
+      - "443:443"
+    environment:
+      - DOMAIN_NAME=${DOMAIN_NAME:-localhost}
+    volumes:
+      - certbot_conf:/etc/letsencrypt
+      - certbot_www:/var/www/certbot
+      - static_volume:/app/staticfiles:ro
+      - media_volume:/app/media:ro
+    depends_on:
+      - web
+    networks:
+      - coach_network
+
+  certbot:
+    image: certbot/certbot:latest
+    container_name: coach_pearl_certbot
+    restart: unless-stopped
+    environment:
+      - DOMAIN_NAME=${DOMAIN_NAME:-}
+      - CERTBOT_EMAIL=${CERTBOT_EMAIL:-}
+      - CERTBOT_STAGING=${CERTBOT_STAGING:-0}
+    volumes:
+      - certbot_conf:/etc/letsencrypt
+      - certbot_www:/var/www/certbot
+      - ./docker/certbot/entrypoint.sh:/entrypoint.sh:ro
+    entrypoint: ["/entrypoint.sh"]
+    depends_on:
+      - nginx
+    networks:
+      - coach_network
+
+volumes:
+  postgres_data:
+    name: coach_pearl_postgres_data
+  redis_data:
+    name: coach_pearl_redis_data
+  static_volume:
+    name: coach_pearl_static_volume
+  media_volume:
+    name: coach_pearl_media_volume
+  certbot_conf:
+    name: coach_pearl_certbot_conf
+  certbot_www:
+    name: coach_pearl_certbot_www
+
+networks:
+  coach_network:
+    name: coach_pearl_network
+    driver: bridge
