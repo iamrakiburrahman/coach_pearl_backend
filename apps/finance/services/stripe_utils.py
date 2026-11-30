@@ -33,11 +33,14 @@ def is_mock_stripe() -> bool:
 def create_or_get_stripe_customer(user, payment_profile) -> str:
     """
     Ensures a Stripe customer exists for the user and persists it in UserPaymentProfile.
+    Automatically upgrades stale cus_mock_* IDs when real Stripe keys are active.
     """
-    if payment_profile.stripe_customer_id:
-        return payment_profile.stripe_customer_id
+    existing_id = (payment_profile.stripe_customer_id or '').strip()
+    mock_mode = is_mock_stripe()
+    if existing_id and (mock_mode or not existing_id.startswith('cus_mock_')):
+        return existing_id
 
-    if is_mock_stripe():
+    if mock_mode:
         cust_id = f"cus_mock_{user.id.hex[:12]}"
         payment_profile.stripe_customer_id = cust_id
         payment_profile.save(update_fields=['stripe_customer_id', 'updated_at'])
@@ -51,7 +54,21 @@ def create_or_get_stripe_customer(user, payment_profile) -> str:
             metadata={"user_id": str(user.id)}
         )
         payment_profile.stripe_customer_id = customer.id
-        payment_profile.save(update_fields=['stripe_customer_id', 'updated_at'])
+        update_fields = ['stripe_customer_id', 'updated_at']
+        if (payment_profile.default_payment_method_id or '').startswith('pm_mock_'):
+            payment_profile.default_payment_method_id = ''
+            payment_profile.card_brand = ''
+            payment_profile.card_last4 = ''
+            payment_profile.card_exp_month = None
+            payment_profile.card_exp_year = None
+            update_fields.extend([
+                'default_payment_method_id',
+                'card_brand',
+                'card_last4',
+                'card_exp_month',
+                'card_exp_year',
+            ])
+        payment_profile.save(update_fields=update_fields)
         return customer.id
     except Exception as e:
         raise serializers.ValidationError({"stripe_error": f"Failed to create Stripe customer: {str(e)}"})

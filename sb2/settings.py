@@ -13,8 +13,11 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 from pathlib import Path
 import os
 from datetime import timedelta
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 load_dotenv()
+for _env_key, _env_val in dotenv_values().items():
+    if _env_val and not os.environ.get(_env_key):
+        os.environ[_env_key] = _env_val
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent

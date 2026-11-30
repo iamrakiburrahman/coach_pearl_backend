@@ -4,6 +4,7 @@ from rest_framework.test import APITestCase
 from rest_framework import status
 import datetime
 from decimal import Decimal
+from unittest.mock import MagicMock, patch
 from django.utils.timezone import now
 
 from apps.coaches.models import CoachProfile, Service, Schedule, BookingSession, CoachStripeAccount
@@ -557,6 +558,44 @@ class PayPerCallAndTextAPITests(APITestCase):
         self.assertEqual(attach_res.status_code, status.HTTP_200_OK)
         self.assertTrue(attach_res.data["has_payment_method"])
         self.assertEqual(attach_res.data["payment_method_id"], "pm_mock_visa_1234")
+
+    @patch('apps.finance.services.stripe_utils.get_stripe')
+    @patch('apps.finance.services.stripe_utils.is_mock_stripe', return_value=False)
+    @patch('apps.finance.services.payment_method.is_mock_stripe', return_value=False)
+    def test_stale_mock_customer_upgraded_when_live_stripe_configured(
+        self,
+        _mock_pm_flag,
+        _mock_utils_flag,
+        mock_get_stripe,
+    ):
+        from types import SimpleNamespace
+        from apps.finance.models import UserPaymentProfile
+
+        profile = UserPaymentProfile.objects.create(
+            user=self.client_user,
+            stripe_customer_id='cus_mock_old123',
+            default_payment_method_id='pm_mock_old123',
+            card_brand='visa',
+            card_last4='4242',
+        )
+
+        mock_stripe = MagicMock()
+        mock_stripe.Customer.create.return_value = SimpleNamespace(id='cus_live_real_999')
+        mock_stripe.SetupIntent.create.return_value = SimpleNamespace(
+            id='seti_live_real_999',
+            client_secret='seti_live_real_999_secret_abc',
+            status='requires_payment_method',
+        )
+        mock_get_stripe.return_value = mock_stripe
+
+        setup_res = self.client.post(reverse('payment-method-setup'))
+        self.assertEqual(setup_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(setup_res.data['customer_id'], 'cus_live_real_999')
+        self.assertEqual(setup_res.data['setup_intent_id'], 'seti_live_real_999')
+
+        profile.refresh_from_db()
+        self.assertEqual(profile.stripe_customer_id, 'cus_live_real_999')
+        self.assertEqual(profile.default_payment_method_id, '')
 
     def test_pay_per_call_pre_auth_and_second_by_second_settlement(self):
         from decimal import Decimal

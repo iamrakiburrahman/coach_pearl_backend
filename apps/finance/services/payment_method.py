@@ -14,7 +14,9 @@ def get_or_create_user_payment_profile(user) -> UserPaymentProfile:
     Retrieves or creates the UserPaymentProfile for a user and ensures Stripe customer ID is set.
     """
     profile, _ = UserPaymentProfile.objects.get_or_create(user=user)
-    if not profile.stripe_customer_id:
+    if not profile.stripe_customer_id or (
+        not is_mock_stripe() and profile.stripe_customer_id.startswith('cus_mock_')
+    ):
         create_or_get_stripe_customer(user, profile)
     return profile
 
