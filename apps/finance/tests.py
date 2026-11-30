@@ -1279,5 +1279,46 @@ class SubscriptionEntitlementsAndInAppCheckoutAPITest(APITestCase):
         }, format='json')
         self.assertEqual(role_res.status_code, status.HTTP_400_BAD_REQUEST)
 
+    @patch('apps.finance.services.subscription_service._verify_google_play_subscription')
+    @patch('apps.finance.services.subscription_service._verify_apple_receipt')
+    def test_verify_iap_invokes_store_verifiers_when_credentials_configured(
+        self, mock_apple_verify, mock_google_verify
+    ):
+        from django.test import override_settings
+
+        self.coach_plan.product_ids = {
+            'ios': 'com.coachpearl.coach.essential',
+            'android': 'com.coachpearl.coach.essential',
+        }
+        self.coach_plan.save(update_fields=['product_ids'])
+        self.client.force_authenticate(user=self.coach_user)
+        url = reverse('subscription-verify-iap')
+
+        with override_settings(
+            APPLE_IAP_SHARED_SECRET='secret_apple_test',
+            APPLE_IAP_BUNDLE_ID='com.coachpearl.app',
+            GOOGLE_PLAY_PACKAGE_NAME='com.coachpearl.app',
+            GOOGLE_PLAY_SERVICE_ACCOUNT_JSON='{"client_email":"sa@test.iam.gserviceaccount.com","private_key":"k"}',
+        ):
+            ios_res = self.client.post(url, {
+                'plan_id': str(self.coach_plan.id),
+                'platform': 'ios',
+                'product_id': 'com.coachpearl.coach.essential',
+                'transaction_id': '2000000111222',
+                'receipt_data': 'base64_receipt_sample',
+            }, format='json')
+            self.assertEqual(ios_res.status_code, status.HTTP_200_OK)
+            mock_apple_verify.assert_called_once()
+
+            android_res = self.client.post(url, {
+                'plan_id': str(self.coach_plan.id),
+                'platform': 'android',
+                'product_id': 'com.coachpearl.coach.essential',
+                'transaction_id': 'gpa.9999-0000-1111',
+                'purchase_token': 'play_token_sample_xyz',
+            }, format='json')
+            self.assertEqual(android_res.status_code, status.HTTP_200_OK)
+            mock_google_verify.assert_called_once()
+
 
 

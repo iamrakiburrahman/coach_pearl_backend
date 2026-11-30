@@ -348,7 +348,7 @@ Returns the activated `SubscriptionSerializer` payload (`status: "ACTIVE"`, `tra
 Error responses (`400 Bad Request`):
 - Role mismatch (`plan.type` does not match user's role).
 - `product_id` does not match configured `Plan.product_ids[platform]`.
-- Store receipt verification failed (e.g. Apple `verifyReceipt` non-zero status when `APPLE_IAP_SHARED_SECRET` is configured).
+- Store receipt/token verification failed (`APPLE_IAP_SHARED_SECRET` + optional `APPLE_IAP_BUNDLE_ID` for Apple App Store; `GOOGLE_PLAY_PACKAGE_NAME` + `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` for Google Play Developer API v3).
 
 ---
 

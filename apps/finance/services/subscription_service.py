@@ -1,7 +1,7 @@
 import datetime
 import uuid
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Dict, Optional
 from django.conf import settings
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
@@ -337,7 +337,13 @@ def confirm_subscription_payment(user, subscription_id: Optional[str] = None) ->
     return subscription
 
 
-def _verify_apple_receipt(receipt_data: str, shared_secret: str) -> None:
+def _verify_apple_receipt(
+    receipt_data: str,
+    shared_secret: str,
+    *,
+    expected_bundle_id: str = '',
+    expected_product_id: str = '',
+) -> None:
     """Validates an Apple App Store base64 receipt using Apple's verifyReceipt API."""
     import json
     import urllib.request
@@ -365,9 +371,132 @@ def _verify_apple_receipt(receipt_data: str, shared_secret: str) -> None:
             continue
         if code != 0:
             raise ValidationError({'receipt_data': f'Apple App Store receipt validation failed (status {code}).'})
+
+        receipt_obj = body.get('receipt') or {}
+        if expected_bundle_id:
+            actual_bundle = (receipt_obj.get('bundle_id') or '').strip()
+            if actual_bundle and actual_bundle != expected_bundle_id:
+                raise ValidationError({'receipt_data': 'Receipt bundle ID does not match this app.'})
+
+        if expected_product_id:
+            entries = (body.get('latest_receipt_info') or []) + (receipt_obj.get('in_app') or [])
+            if entries and not any((item.get('product_id') or '').strip() == expected_product_id for item in entries):
+                raise ValidationError({'product_id': 'Purchased product was not found in the Apple receipt.'})
         return
 
     raise ValidationError({'receipt_data': 'Unable to validate Apple App Store receipt.'})
+
+
+def _load_google_service_account(raw_or_path: str) -> Dict[str, Any]:
+    import json
+    import os
+
+    val = (raw_or_path or '').strip()
+    if not val:
+        raise ValidationError({'purchase_token': 'Google Play service account credentials are not configured.'})
+    if val.startswith('{'):
+        return json.loads(val)
+    if os.path.isfile(val):
+        with open(val, 'r', encoding='utf-8') as fh:
+            return json.load(fh)
+    raise ValidationError({'purchase_token': 'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON file was not found.'})
+
+
+def _verify_google_play_subscription(
+    *,
+    purchase_token: str,
+    product_id: str,
+    package_name: str,
+    service_account_raw: str,
+) -> None:
+    """
+    Validates and acknowledges a Google Play subscription purchase via the
+    Google Play Developer API (androidpublisher v3) using a Service Account JWT.
+    """
+    import json
+    import time
+    import urllib.parse
+    import urllib.request
+    import jwt
+
+    sa = _load_google_service_account(service_account_raw)
+    client_email = sa.get('client_email')
+    private_key = sa.get('private_key')
+    token_uri = sa.get('token_uri') or 'https://oauth2.googleapis.com/token'
+    if not client_email or not private_key:
+        raise ValidationError({'purchase_token': 'Invalid Google Play service account JSON credentials.'})
+
+    now_sec = int(time.time())
+    assertion = jwt.encode(
+        {
+            'iss': client_email,
+            'scope': 'https://www.googleapis.com/auth/androidpublisher',
+            'aud': token_uri,
+            'iat': now_sec,
+            'exp': now_sec + 300,
+        },
+        private_key,
+        algorithm='RS256',
+    )
+
+    form_data = urllib.parse.urlencode({
+        'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        'assertion': assertion,
+    }).encode('utf-8')
+    token_req = urllib.request.Request(
+        token_uri,
+        data=form_data,
+        headers={'Content-Type': 'application/x-www-form-urlencoded'},
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(token_req, timeout=10) as resp:
+            access_token = json.loads(resp.read().decode('utf-8')).get('access_token')
+    except Exception as exc:
+        raise ValidationError({'purchase_token': f'Google OAuth token exchange failed: {exc}'})
+
+    if not access_token:
+        raise ValidationError({'purchase_token': 'Unable to authenticate with Google Play Developer API.'})
+
+    base_url = (
+        f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/"
+        f"{urllib.parse.quote(package_name)}/purchases/subscriptions/"
+        f"{urllib.parse.quote(product_id)}/tokens/{urllib.parse.quote(purchase_token)}"
+    )
+    verify_req = urllib.request.Request(
+        base_url,
+        headers={'Authorization': f'Bearer {access_token}'},
+        method='GET',
+    )
+    try:
+        with urllib.request.urlopen(verify_req, timeout=10) as resp:
+            sub_data = json.loads(resp.read().decode('utf-8'))
+    except Exception as exc:
+        raise ValidationError({'purchase_token': f'Google Play subscription validation failed: {exc}'})
+
+    expiry_ms = int(sub_data.get('expiryTimeMillis') or 0)
+    if expiry_ms and expiry_ms < int(time.time() * 1000):
+        raise ValidationError({'purchase_token': 'Google Play subscription has already expired.'})
+
+    payment_state = sub_data.get('paymentState')
+    if payment_state == 0:
+        raise ValidationError({'purchase_token': 'Google Play subscription payment is still pending.'})
+
+    if sub_data.get('acknowledgementState') == 0:
+        ack_req = urllib.request.Request(
+            f"{base_url}:acknowledge",
+            data=b'{}',
+            headers={
+                'Authorization': f'Bearer {access_token}',
+                'Content-Type': 'application/json',
+            },
+            method='POST',
+        )
+        try:
+            with urllib.request.urlopen(ack_req, timeout=10):
+                pass
+        except Exception:
+            pass
 
 
 def verify_iap_subscription_purchase(
@@ -438,8 +567,24 @@ def verify_iap_subscription_purchase(
         return existing
 
     apple_secret = (getattr(settings, 'APPLE_IAP_SHARED_SECRET', '') or '').strip()
+    apple_bundle = (getattr(settings, 'APPLE_IAP_BUNDLE_ID', '') or '').strip()
     if platform_clean == 'ios' and apple_secret and receipt_data.strip():
-        _verify_apple_receipt(receipt_data.strip(), apple_secret)
+        _verify_apple_receipt(
+            receipt_data.strip(),
+            apple_secret,
+            expected_bundle_id=apple_bundle,
+            expected_product_id=product_clean,
+        )
+
+    google_sa = (getattr(settings, 'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON', '') or '').strip()
+    google_pkg = (getattr(settings, 'GOOGLE_PLAY_PACKAGE_NAME', '') or '').strip()
+    if platform_clean == 'android' and google_sa and google_pkg and purchase_token.strip():
+        _verify_google_play_subscription(
+            purchase_token=purchase_token.strip(),
+            product_id=product_clean,
+            package_name=google_pkg,
+            service_account_raw=google_sa,
+        )
 
     discount_obj = None
     discount_amount = Decimal('0.00')
