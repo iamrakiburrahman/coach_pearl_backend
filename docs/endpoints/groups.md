@@ -13,6 +13,7 @@ Back to index: [ENDPOINT_LIST.md](../ENDPOINT_LIST.md)
 - POST `/api/v1/groups/<uuid:pk>/join/`
 - POST `/api/v1/groups/<uuid:pk>/leave/`
 - GET `/api/v1/groups/<uuid:pk>/members/`
+- POST `/api/v1/groups/<uuid:group_id>/members/<uuid:user_id>/remove/`
 - GET `/api/v1/groups/<uuid:group_id>/admins/`
 - POST `/api/v1/groups/<uuid:group_id>/admins/`
 - POST `/api/v1/groups/<uuid:group_id>/admins/<uuid:user_id>/`
@@ -415,6 +416,45 @@ Success example (200 OK):
       "joined_at": "2026-08-09T11:00:00Z"
     }
   ]
+}
+```
+
+---
+
+## POST /api/v1/groups/<uuid:group_id>/members/<uuid:user_id>/remove/
+
+### Description
+
+Removes a member from the group (also accepts `DELETE`).
+- **Group owners** can remove any regular member or admin (except themselves).
+- **Group admins** can remove regular members, but cannot remove the group owner or another admin.
+- Recomputes `member_count` and sends an in-app `GROUP_MEMBER_REMOVED` notification to the removed user.
+
+### Auth
+
+- `Required` (Bearer token in authorization header, group owner or admin)
+
+### Response Payload Reference
+
+Success example (200 OK):
+
+```json
+{
+  "detail": "Member removed from the group."
+}
+```
+
+Error examples:
+- Non-admin caller / admin trying to remove another admin (`403 Forbidden`):
+```json
+{
+  "detail": "Only group admins or owners can remove members."
+}
+```
+- Removing owner or self or non-member (`400 Bad Request`):
+```json
+{
+  "detail": "Group owner cannot be removed from the group."
 }
 ```
 

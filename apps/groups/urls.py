@@ -8,6 +8,7 @@ urlpatterns = [
     path('<uuid:pk>/join/', views.JoinGroupView.as_view(), name='group-join'),
     path('<uuid:pk>/leave/', views.LeaveGroupView.as_view(), name='group-leave'),
     path('<uuid:pk>/members/', views.GroupMembersListView.as_view(), name='group-members-list'),
+    path('<uuid:group_id>/members/<uuid:user_id>/remove/', views.RemoveGroupMemberView.as_view(), name='group-member-remove'),
     path('<uuid:group_id>/admins/', views.GroupAdminListCreateView.as_view(), name='group-admin-list-create'),
     path('<uuid:group_id>/admins/<uuid:user_id>/', views.GroupAdminDetailView.as_view(), name='group-admin-detail'),
     path('<uuid:group_id>/join-requests/', views.GroupJoinRequestListView.as_view(), name='group-join-request-list'),

@@ -470,4 +470,30 @@ Success example (200 OK):
 }
 ```
 
+---
+
+## `POST /api/v1/coaches/sessions/<uuid:id>/reschedule/`
+
+### Description
+Submits a pending session reschedule request from the authenticated coach to the client user. The session time does **not** change until the client approves the request via `/api/v1/user/sessions/reschedule-requests/<uuid:id>/accept/`.
+
+### Request Payload Reference
+```json
+{
+  "date": "2026-11-05",
+  "start_time": "14:00:00",
+  "reason": "Schedule conflict on my calendar"
+}
+```
+
+### Response Payload Reference (201 Created)
+Returns `BookingRescheduleRequestSerializer` with `status: "PENDING"`, `requested_by_role: "coach"`, `direction: "outgoing"`.
+
+---
+
+## `POST /api/v1/coaches/sessions/reschedule-requests/<uuid:id>/cancel/`
+
+### Description
+Cancels a pending reschedule request created by the authenticated coach before the client responds. Returns `200 OK` with `status: "CANCELLED"`.
+
 

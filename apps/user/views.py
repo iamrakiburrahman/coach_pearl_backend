@@ -23,13 +23,16 @@ from apps.ai.services.daily_wisdom import get_daily_wisdom_for_date
 from apps.coaches.serializers import (
     UserBookingSessionSerializer,
     RequestRescheduleSerializer,
-    BookingRescheduleRequestSerializer
+    RescheduleRejectSerializer,
+    BookingRescheduleRequestSerializer,
 )
 from apps.coaches.services.bookings import get_user_sessions
 from apps.coaches.services.reschedule import (
     create_reschedule_request,
     get_user_reschedule_requests,
-    cancel_user_reschedule_request
+    cancel_user_reschedule_request,
+    accept_user_reschedule_request,
+    reject_user_reschedule_request,
 )
 
 
@@ -262,7 +265,12 @@ class UserRescheduleRequestListView(ListAPIView):
 
     def get_queryset(self):
         status_filter = self.request.query_params.get('status')
-        return get_user_reschedule_requests(self.request.user, status_filter=status_filter)
+        direction = self.request.query_params.get('direction')
+        return get_user_reschedule_requests(
+            self.request.user,
+            status_filter=status_filter,
+            direction=direction,
+        )
 
 
 class UserCancelRescheduleRequestView(APIView):
@@ -277,6 +285,43 @@ class UserCancelRescheduleRequestView(APIView):
         reschedule_req = cancel_user_reschedule_request(
             user=request.user,
             request_id=id
+        )
+        response_serializer = BookingRescheduleRequestSerializer(reschedule_req, context={'request': request})
+        return Response(response_serializer.data, status=status.HTTP_200_OK)
+
+
+class UserAcceptRescheduleRequestView(APIView):
+    """
+    POST /api/v1/user/sessions/reschedule-requests/<uuid:id>/accept/
+    or   POST /api/v1/users/sessions/reschedule-requests/<uuid:id>/accept/
+    Approve a pending coach-initiated reschedule request, moving the session schedule.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, id):
+        reschedule_req = accept_user_reschedule_request(
+            user=request.user,
+            request_id=id,
+        )
+        response_serializer = BookingRescheduleRequestSerializer(reschedule_req, context={'request': request})
+        return Response(response_serializer.data, status=status.HTTP_200_OK)
+
+
+class UserRejectRescheduleRequestView(APIView):
+    """
+    POST /api/v1/user/sessions/reschedule-requests/<uuid:id>/reject/
+    or   POST /api/v1/users/sessions/reschedule-requests/<uuid:id>/reject/
+    Decline a pending coach-initiated reschedule request with an optional reason.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, id):
+        serializer = RescheduleRejectSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        reschedule_req = reject_user_reschedule_request(
+            user=request.user,
+            request_id=id,
+            reason=serializer.validated_data.get('reason'),
         )
         response_serializer = BookingRescheduleRequestSerializer(reschedule_req, context={'request': request})
         return Response(response_serializer.data, status=status.HTTP_200_OK)

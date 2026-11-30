@@ -96,26 +96,16 @@ def validate_reschedule_slot(
             raise ValidationError({"detail": "The selected slot overlaps with an existing booking."})
 
 
-def create_reschedule_request(
-    user,
-    booking_id: uuid.UUID | str,
+def _create_reschedule_request_for_booking(
+    actor_user,
+    booking: BookingSession,
     selected_date: datetime.date,
     start_time: datetime.time,
-    reason: Optional[str] = None,
+    reason: Optional[str],
+    notify_user,
+    notification_body: str,
 ) -> BookingRescheduleRequest:
-    """
-    Creates a new BookingRescheduleRequest for a client user's upcoming session.
-    """
-    booking = BookingSession.objects.select_related(
-        'coach', 'coach__user', 'user', 'user__profile', 'service', 'schedule'
-    ).filter(id=booking_id).first()
-
-    if not booking:
-        raise NotFound("Session not found.")
-
-    if booking.user != user and not getattr(user, 'is_staff', False):
-        raise PermissionDenied("You do not have permission to reschedule this session.")
-
+    """Shared validation, slot conflict check, creation, and notification helper."""
     if booking.status == 'CANCELLED':
         raise ValidationError({"detail": "Cannot reschedule a cancelled session."})
     if booking.status == 'COMPLETED':
@@ -131,20 +121,16 @@ def create_reschedule_request(
     if schedule.start_time <= now_dt:
         raise ValidationError({"detail": "Cannot reschedule a session that has already started or passed."})
 
-    # Ensure no other pending reschedule request exists for this session
-    pending_exists = BookingRescheduleRequest.objects.filter(
+    if BookingRescheduleRequest.objects.filter(
         booking=booking,
         status=BookingRescheduleRequest.RescheduleStatus.PENDING,
-    ).exists()
-    if pending_exists:
+    ).exists():
         raise ValidationError({"detail": "A reschedule request is already pending for this session."})
 
-    # Calculate desired start and end times
     tz = timezone.get_current_timezone()
     desired_start_dt = timezone.make_aware(datetime.datetime.combine(selected_date, start_time), tz)
     desired_end_dt = desired_start_dt + datetime.timedelta(minutes=booking.service.duration)
 
-    # Validate slot against coach availability and conflicts
     validate_reschedule_slot(
         coach=booking.coach,
         service=booking.service,
@@ -156,7 +142,7 @@ def create_reschedule_request(
     with transaction.atomic():
         reschedule_req = BookingRescheduleRequest.objects.create(
             booking=booking,
-            requested_by=user,
+            requested_by=actor_user,
             original_start_time=schedule.start_time,
             original_end_time=schedule.end_time,
             desired_start_time=desired_start_dt,
@@ -165,16 +151,14 @@ def create_reschedule_request(
             status=BookingRescheduleRequest.RescheduleStatus.PENDING,
         )
 
-        # Notify coach
         try:
             from apps.main.models import Notification
-            client_name = getattr(getattr(user, 'profile', None), 'full_name', None) or user.email
             formatted_dt = desired_start_dt.strftime('%B %d, %Y at %I:%M %p')
             Notification.objects.create(
-                user=booking.coach.user,
-                created_by=user,
+                user=notify_user,
+                created_by=actor_user,
                 title="Session Reschedule Request",
-                body=f"{client_name} requested to reschedule session '{booking.service.title}' to {formatted_dt}.",
+                body=notification_body.format(formatted_dt=formatted_dt),
                 type="SESSION_RESCHEDULE",
             )
         except Exception:
@@ -183,9 +167,93 @@ def create_reschedule_request(
     return reschedule_req
 
 
-def get_coach_reschedule_requests(coach_user, status_filter: Optional[str] = None) -> QuerySet[BookingRescheduleRequest]:
+def _load_booking_for_reschedule(booking_id: uuid.UUID | str) -> BookingSession:
+    booking = BookingSession.objects.select_related(
+        'coach', 'coach__user', 'user', 'user__profile', 'service', 'schedule'
+    ).filter(id=booking_id).first()
+    if not booking:
+        raise NotFound("Session not found.")
+    return booking
+
+
+def create_reschedule_request(
+    user,
+    booking_id: uuid.UUID | str,
+    selected_date: datetime.date,
+    start_time: datetime.time,
+    reason: Optional[str] = None,
+) -> BookingRescheduleRequest:
+    """
+    Creates a new BookingRescheduleRequest for a client user's upcoming session.
+    """
+    booking = _load_booking_for_reschedule(booking_id)
+
+    if booking.user != user and not getattr(user, 'is_staff', False):
+        raise PermissionDenied("You do not have permission to reschedule this session.")
+
+    client_name = getattr(getattr(user, 'profile', None), 'full_name', None) or user.email
+    return _create_reschedule_request_for_booking(
+        actor_user=user,
+        booking=booking,
+        selected_date=selected_date,
+        start_time=start_time,
+        reason=reason,
+        notify_user=booking.coach.user,
+        notification_body=f"{client_name} requested to reschedule session '{booking.service.title}' to {{formatted_dt}}.",
+    )
+
+
+def create_coach_reschedule_request(
+    coach_user,
+    booking_id: uuid.UUID | str,
+    selected_date: datetime.date,
+    start_time: datetime.time,
+    reason: Optional[str] = None,
+) -> BookingRescheduleRequest:
+    """
+    Creates a pending BookingRescheduleRequest initiated by the coach.
+    The client must approve the request before the session time changes.
+    """
+    booking = _load_booking_for_reschedule(booking_id)
+
+    if booking.coach.user != coach_user and not getattr(coach_user, 'is_staff', False):
+        raise PermissionDenied("You do not have permission to reschedule this session.")
+
+    coach_name = booking.coach.name or coach_user.email
+    return _create_reschedule_request_for_booking(
+        actor_user=coach_user,
+        booking=booking,
+        selected_date=selected_date,
+        start_time=start_time,
+        reason=reason,
+        notify_user=booking.user,
+        notification_body=f"{coach_name} requested to reschedule session '{booking.service.title}' to {{formatted_dt}}.",
+    )
+
+
+def _filter_requests_by_direction(
+    qs: QuerySet[BookingRescheduleRequest],
+    actor_user,
+    direction: Optional[str],
+) -> QuerySet[BookingRescheduleRequest]:
+    if not direction:
+        return qs
+    normalized = direction.strip().lower()
+    if normalized == 'incoming':
+        return qs.exclude(requested_by=actor_user)
+    if normalized == 'outgoing':
+        return qs.filter(requested_by=actor_user)
+    return qs
+
+
+def get_coach_reschedule_requests(
+    coach_user,
+    status_filter: Optional[str] = None,
+    direction: Optional[str] = None,
+) -> QuerySet[BookingRescheduleRequest]:
     """
     Returns the queryset of reschedule requests for sessions associated with the given coach.
+    Optionally filters by direction ('incoming' from clients or 'outgoing' created by coach).
     """
     coach_profile = getattr(coach_user, 'coach_profile', None)
     if not coach_profile:
@@ -204,26 +272,39 @@ def get_coach_reschedule_requests(coach_user, status_filter: Optional[str] = Non
         'requested_by__profile',
     )
 
+    qs = _filter_requests_by_direction(qs, coach_user, direction)
+
     if status_filter and status_filter.lower() != 'all':
         qs = qs.filter(status__iexact=status_filter.strip())
 
     return qs.order_by('-created_at')
 
 
-def get_user_reschedule_requests(user, status_filter: Optional[str] = None) -> QuerySet[BookingRescheduleRequest]:
+def get_user_reschedule_requests(
+    user,
+    status_filter: Optional[str] = None,
+    direction: Optional[str] = None,
+) -> QuerySet[BookingRescheduleRequest]:
     """
-    Returns the queryset of reschedule requests created by the given user.
+    Returns reschedule requests for the authenticated user's bookings (both requests
+    created by the user and incoming reschedule requests initiated by coaches).
     """
     qs = BookingRescheduleRequest.objects.filter(
-        requested_by=user
+        booking__user=user
     ).select_related(
         'booking',
         'booking__coach',
         'booking__coach__user',
         'booking__coach__user__profile',
+        'booking__user',
+        'booking__user__profile',
         'booking__service',
         'booking__schedule',
+        'requested_by',
+        'requested_by__profile',
     )
+
+    qs = _filter_requests_by_direction(qs, user, direction)
 
     if status_filter and status_filter.lower() != 'all':
         qs = qs.filter(status__iexact=status_filter.strip())
@@ -231,24 +312,30 @@ def get_user_reschedule_requests(user, status_filter: Optional[str] = None) -> Q
     return qs.order_by('-created_at')
 
 
-def accept_reschedule_request(coach_user, request_id: uuid.UUID | str) -> BookingRescheduleRequest:
-    """
-    Accepts a pending reschedule request, moving the session schedule to the requested time.
-    """
+def _load_reschedule_request(request_id: uuid.UUID | str) -> BookingRescheduleRequest:
     reschedule_req = BookingRescheduleRequest.objects.select_related(
         'booking',
         'booking__coach',
         'booking__coach__user',
         'booking__user',
+        'booking__user__profile',
         'booking__service',
         'booking__schedule',
+        'requested_by',
     ).filter(id=request_id).first()
-
     if not reschedule_req:
         raise NotFound("Reschedule request not found.")
+    return reschedule_req
 
-    if reschedule_req.booking.coach.user != coach_user and not getattr(coach_user, 'is_staff', False):
-        raise PermissionDenied("You do not have permission to manage this reschedule request.")
+
+def _accept_reschedule_request_record(
+    actor_user,
+    reschedule_req: BookingRescheduleRequest,
+    notify_user,
+    responder_label: str,
+) -> BookingRescheduleRequest:
+    if reschedule_req.requested_by_id == actor_user.id and not getattr(actor_user, 'is_staff', False):
+        raise PermissionDenied("You cannot approve your own reschedule request.")
 
     if reschedule_req.status != BookingRescheduleRequest.RescheduleStatus.PENDING:
         raise ValidationError({"detail": f"Cannot accept a request with status '{reschedule_req.status}'."})
@@ -259,7 +346,6 @@ def accept_reschedule_request(coach_user, request_id: uuid.UUID | str) -> Bookin
 
     now_dt = timezone.now()
     with transaction.atomic():
-        # Re-validate slot to ensure no race condition / double-booking
         validate_reschedule_slot(
             coach=booking.coach,
             service=booking.service,
@@ -277,16 +363,14 @@ def accept_reschedule_request(coach_user, request_id: uuid.UUID | str) -> Bookin
         reschedule_req.responded_at = now_dt
         reschedule_req.save(update_fields=['status', 'responded_at', 'updated_at'])
 
-        # Notify client
         try:
             from apps.main.models import Notification
-            coach_title = booking.coach.name or coach_user.email
             formatted_dt = schedule.start_time.strftime('%B %d, %Y at %I:%M %p')
             Notification.objects.create(
-                user=booking.user,
-                created_by=coach_user,
+                user=notify_user,
+                created_by=actor_user,
                 title="Reschedule Request Accepted",
-                body=f"{coach_title} accepted your reschedule request for '{booking.service.title}'. New time: {formatted_dt}.",
+                body=f"{responder_label} accepted your reschedule request for '{booking.service.title}'. New time: {formatted_dt}.",
                 type="SESSION_RESCHEDULE_ACCEPTED",
             )
         except Exception:
@@ -295,27 +379,15 @@ def accept_reschedule_request(coach_user, request_id: uuid.UUID | str) -> Bookin
     return reschedule_req
 
 
-def reject_reschedule_request(
-    coach_user,
-    request_id: uuid.UUID | str,
-    reason: Optional[str] = None,
+def _reject_reschedule_request_record(
+    actor_user,
+    reschedule_req: BookingRescheduleRequest,
+    reason: Optional[str],
+    notify_user,
+    responder_label: str,
 ) -> BookingRescheduleRequest:
-    """
-    Rejects a pending reschedule request. The session remains scheduled at its original time.
-    """
-    reschedule_req = BookingRescheduleRequest.objects.select_related(
-        'booking',
-        'booking__coach',
-        'booking__coach__user',
-        'booking__user',
-        'booking__service',
-    ).filter(id=request_id).first()
-
-    if not reschedule_req:
-        raise NotFound("Reschedule request not found.")
-
-    if reschedule_req.booking.coach.user != coach_user and not getattr(coach_user, 'is_staff', False):
-        raise PermissionDenied("You do not have permission to manage this reschedule request.")
+    if reschedule_req.requested_by_id == actor_user.id and not getattr(actor_user, 'is_staff', False):
+        raise PermissionDenied("You cannot decline your own reschedule request.")
 
     if reschedule_req.status != BookingRescheduleRequest.RescheduleStatus.PENDING:
         raise ValidationError({"detail": f"Cannot reject a request with status '{reschedule_req.status}'."})
@@ -327,16 +399,14 @@ def reject_reschedule_request(
         reschedule_req.responded_at = now_dt
         reschedule_req.save(update_fields=['status', 'reject_reason', 'responded_at', 'updated_at'])
 
-        # Notify client
         try:
             from apps.main.models import Notification
-            coach_title = reschedule_req.booking.coach.name or coach_user.email
             reason_text = f" Reason: {reason}" if reason else ""
             Notification.objects.create(
-                user=reschedule_req.booking.user,
-                created_by=coach_user,
+                user=notify_user,
+                created_by=actor_user,
                 title="Reschedule Request Declined",
-                body=f"{coach_title} declined your reschedule request for '{reschedule_req.booking.service.title}'.{reason_text}",
+                body=f"{responder_label} declined your reschedule request for '{reschedule_req.booking.service.title}'.{reason_text}",
                 type="SESSION_RESCHEDULE_REJECTED",
             )
         except Exception:
@@ -345,17 +415,79 @@ def reject_reschedule_request(
     return reschedule_req
 
 
-def cancel_user_reschedule_request(user, request_id: uuid.UUID | str) -> BookingRescheduleRequest:
-    """
-    Allows the client user to cancel their own pending reschedule request.
-    """
-    reschedule_req = BookingRescheduleRequest.objects.select_related(
-        'booking',
-        'requested_by',
-    ).filter(id=request_id).first()
+def accept_reschedule_request(coach_user, request_id: uuid.UUID | str) -> BookingRescheduleRequest:
+    """Accepts a pending client reschedule request as the coach."""
+    reschedule_req = _load_reschedule_request(request_id)
+    if reschedule_req.booking.coach.user != coach_user and not getattr(coach_user, 'is_staff', False):
+        raise PermissionDenied("You do not have permission to manage this reschedule request.")
 
-    if not reschedule_req:
-        raise NotFound("Reschedule request not found.")
+    coach_title = reschedule_req.booking.coach.name or coach_user.email
+    return _accept_reschedule_request_record(
+        actor_user=coach_user,
+        reschedule_req=reschedule_req,
+        notify_user=reschedule_req.booking.user,
+        responder_label=coach_title,
+    )
+
+
+def reject_reschedule_request(
+    coach_user,
+    request_id: uuid.UUID | str,
+    reason: Optional[str] = None,
+) -> BookingRescheduleRequest:
+    """Rejects a pending client reschedule request as the coach."""
+    reschedule_req = _load_reschedule_request(request_id)
+    if reschedule_req.booking.coach.user != coach_user and not getattr(coach_user, 'is_staff', False):
+        raise PermissionDenied("You do not have permission to manage this reschedule request.")
+
+    coach_title = reschedule_req.booking.coach.name or coach_user.email
+    return _reject_reschedule_request_record(
+        actor_user=coach_user,
+        reschedule_req=reschedule_req,
+        reason=reason,
+        notify_user=reschedule_req.booking.user,
+        responder_label=coach_title,
+    )
+
+
+def accept_user_reschedule_request(user, request_id: uuid.UUID | str) -> BookingRescheduleRequest:
+    """Accepts a pending coach-initiated reschedule request as the client user."""
+    reschedule_req = _load_reschedule_request(request_id)
+    if reschedule_req.booking.user != user and not getattr(user, 'is_staff', False):
+        raise PermissionDenied("You do not have permission to manage this reschedule request.")
+
+    client_name = getattr(getattr(user, 'profile', None), 'full_name', None) or user.email
+    return _accept_reschedule_request_record(
+        actor_user=user,
+        reschedule_req=reschedule_req,
+        notify_user=reschedule_req.booking.coach.user,
+        responder_label=client_name,
+    )
+
+
+def reject_user_reschedule_request(
+    user,
+    request_id: uuid.UUID | str,
+    reason: Optional[str] = None,
+) -> BookingRescheduleRequest:
+    """Rejects a pending coach-initiated reschedule request as the client user."""
+    reschedule_req = _load_reschedule_request(request_id)
+    if reschedule_req.booking.user != user and not getattr(user, 'is_staff', False):
+        raise PermissionDenied("You do not have permission to manage this reschedule request.")
+
+    client_name = getattr(getattr(user, 'profile', None), 'full_name', None) or user.email
+    return _reject_reschedule_request_record(
+        actor_user=user,
+        reschedule_req=reschedule_req,
+        reason=reason,
+        notify_user=reschedule_req.booking.coach.user,
+        responder_label=client_name,
+    )
+
+
+def cancel_user_reschedule_request(user, request_id: uuid.UUID | str) -> BookingRescheduleRequest:
+    """Allows the request creator (user or coach) to cancel their own pending reschedule request."""
+    reschedule_req = _load_reschedule_request(request_id)
 
     if reschedule_req.requested_by != user and not getattr(user, 'is_staff', False):
         raise PermissionDenied("You do not have permission to cancel this reschedule request.")

@@ -837,6 +837,26 @@ Success example (200 OK):
 
 ---
 
+## POST /api/v1/user/sessions/reschedule-requests/<uuid:id>/accept/ (and /api/v1/users/...)
+
+### Description
+
+Approve a pending coach-initiated reschedule request. Atomically updates the booking schedule to the proposed slot, sets status to `ACCEPTED`, and notifies the coach.
+
+### Auth
+
+- `Required` (Bearer token in authorization header, booking owner user)
+
+---
+
+## POST /api/v1/user/sessions/reschedule-requests/<uuid:id>/reject/ (and /api/v1/users/...)
+
+### Description
+
+Decline a pending coach-initiated reschedule request with an optional `reason`. Keeps the existing session schedule unchanged and notifies the coach.
+
+---
+
 ## POST /api/v1/user/sessions/<uuid:id>/join-session/
 
 ### Description

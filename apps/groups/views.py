@@ -19,8 +19,8 @@ from .services.groups import (
     delete_group_post, report_user_to_admin, resolve_group_report,
     get_friends_to_invite, invite_friend_to_group, accept_group_invite,
     decline_group_invite, add_group_admin, remove_group_admin, get_group_admins,
-    handle_group_join, get_group_join_requests, accept_group_join_request,
-    decline_group_join_request
+    remove_group_member, handle_group_join, get_group_join_requests,
+    accept_group_join_request, decline_group_join_request
 )
 
 
@@ -123,6 +123,30 @@ class GroupMembersListView(generics.ListAPIView):
             if not (is_member or is_owner):
                 raise exceptions.PermissionDenied("You must be a member of this group to view members.")
         return GroupMembership.objects.filter(group=group).select_related('user', 'user__profile').order_by('joined_at')
+
+
+class RemoveGroupMemberView(generics.GenericAPIView):
+    """
+    POST   /api/v1/groups/<uuid:group_id>/members/<uuid:user_id>/remove/
+    DELETE /api/v1/groups/<uuid:group_id>/members/<uuid:user_id>/remove/
+    Remove a member from the group (owner/admin only).
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def _handle_remove(self, request, group_id, user_id):
+        group = generics.get_object_or_404(Group, pk=group_id)
+        target_user = generics.get_object_or_404(User, pk=user_id)
+        remove_group_member(actor_user=request.user, group=group, target_user=target_user)
+        return Response(
+            {"detail": "Member removed from the group."},
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request, group_id, user_id):
+        return self._handle_remove(request, group_id, user_id)
+
+    def delete(self, request, group_id, user_id):
+        return self._handle_remove(request, group_id, user_id)
 
 
 class GroupPostListCreateView(generics.ListCreateAPIView):

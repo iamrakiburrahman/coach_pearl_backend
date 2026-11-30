@@ -272,6 +272,8 @@ class BookingReceiptSerializer(serializers.Serializer):
 
 
 class BookingSessionSerializer(serializers.ModelSerializer):
+    user_id = serializers.CharField(source='user.id', read_only=True)
+    service_id = serializers.CharField(source='service.id', read_only=True)
     title = serializers.CharField(source='schedule.title', read_only=True)
     start_time = serializers.DateTimeField(source='schedule.start_time', read_only=True)
     end_time = serializers.DateTimeField(source='schedule.end_time', read_only=True)
@@ -292,6 +294,8 @@ class BookingSessionSerializer(serializers.ModelSerializer):
         model = BookingSession
         fields = [
             'id',
+            'user_id',
+            'service_id',
             'title',
             'start_time',
             'end_time',
@@ -343,8 +347,11 @@ class BookingSessionSerializer(serializers.ModelSerializer):
         req = obj.reschedule_requests.filter(status='PENDING').first()
         if not req:
             return None
+        requested_by_role = 'coach' if obj.coach and req.requested_by_id == obj.coach.user_id else 'user'
         return {
             'id': str(req.id),
+            'requested_by_id': str(req.requested_by_id) if req.requested_by_id else None,
+            'requested_by_role': requested_by_role,
             'desired_start_time': req.desired_start_time.isoformat() if req.desired_start_time else None,
             'desired_end_time': req.desired_end_time.isoformat() if req.desired_end_time else None,
             'reason': req.reason,
@@ -437,8 +444,11 @@ class UserBookingSessionSerializer(serializers.ModelSerializer):
         req = obj.reschedule_requests.filter(status='PENDING').first()
         if not req:
             return None
+        requested_by_role = 'coach' if obj.coach and req.requested_by_id == obj.coach.user_id else 'user'
         return {
             'id': str(req.id),
+            'requested_by_id': str(req.requested_by_id) if req.requested_by_id else None,
+            'requested_by_role': requested_by_role,
             'desired_start_time': req.desired_start_time.isoformat() if req.desired_start_time else None,
             'desired_end_time': req.desired_end_time.isoformat() if req.desired_end_time else None,
             'reason': req.reason,
@@ -805,6 +815,9 @@ class RescheduleRejectSerializer(serializers.Serializer):
 
 class BookingRescheduleRequestSerializer(serializers.ModelSerializer):
     booking_id = serializers.UUIDField(source='booking.id', read_only=True)
+    requested_by_id = serializers.UUIDField(source='requested_by.id', read_only=True)
+    requested_by_role = serializers.SerializerMethodField()
+    direction = serializers.SerializerMethodField()
     client = serializers.SerializerMethodField()
     coach = serializers.SerializerMethodField()
     service = serializers.SerializerMethodField()
@@ -814,6 +827,9 @@ class BookingRescheduleRequestSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'booking_id',
+            'requested_by_id',
+            'requested_by_role',
+            'direction',
             'status',
             'original_start_time',
             'original_end_time',
@@ -829,8 +845,20 @@ class BookingRescheduleRequestSerializer(serializers.ModelSerializer):
             'service',
         ]
 
+    def get_requested_by_role(self, obj):
+        coach = getattr(obj.booking, 'coach', None)
+        if coach and obj.requested_by_id == coach.user_id:
+            return 'coach'
+        return 'user'
+
+    def get_direction(self, obj):
+        request = self.context.get('request')
+        if request and getattr(request, 'user', None) and request.user.is_authenticated:
+            return 'outgoing' if request.user.id == obj.requested_by_id else 'incoming'
+        return None
+
     def get_client(self, obj):
-        user = obj.requested_by
+        user = getattr(obj.booking, 'user', None) or obj.requested_by
         if not user:
             return None
         profile = getattr(user, 'profile', None)

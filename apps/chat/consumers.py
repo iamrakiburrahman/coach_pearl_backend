@@ -34,7 +34,7 @@ def save_message_by_conversation(sender, conversation_id, message_text):
         create_message(sender, conversation, message_text)
         return None
     except Exception as e:
-        return str(e)
+        return _ws_error_message(e)
 
 
 @database_sync_to_async
@@ -43,7 +43,7 @@ def save_message_by_recipient(sender, recipient_id, message_text):
         send_message_by_recipient_id(sender, recipient_id, message_text)
         return None
     except Exception as e:
-        return str(e)
+        return _ws_error_message(e)
 
 
 def _ws_error_message(exc) -> str:

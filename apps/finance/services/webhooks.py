@@ -243,6 +243,12 @@ def process_mock_payment_webhook(transaction_id: str, status: str):
         booking.status = 'CONFIRMED'
         booking.save(update_fields=['status'])
         credit_pending_booking_earning(booking=booking, payment=payment)
+        try:
+            from apps.chat.services.chat import get_or_create_direct_conversation
+            if booking.user_id and booking.coach_id and booking.coach.user_id:
+                get_or_create_direct_conversation(booking.user, booking.coach.user)
+        except Exception:
+            pass
     elif status_upper == 'FAILED':
         booking.status = 'CANCELLED'
         booking.save(update_fields=['status'])

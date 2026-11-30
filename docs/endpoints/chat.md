@@ -6,6 +6,7 @@ Back to index: [ENDPOINT_LIST.md](../ENDPOINT_LIST.md)
 
 ### Chat Endpoints
 - `GET /api/v1/chat/conversations/` — List all conversations of the authenticated user
+- `GET /api/v1/chat/conversations/credit-check/<uuid:recipient_id>/` — Check coach cold-message credit eligibility vs. paid-client free messaging
 - `POST /api/v1/chat/conversations/` — Send a message to another user (creating a DIRECT conversation if none exists)
 - `GET /api/v1/chat/conversations/<uuid:conversation_id>/messages/` — Retrieve messages of a conversation (paginated)
 - `POST /api/v1/chat/conversations/<uuid:conversation_id>/messages/` — Send a message inside an existing conversation
@@ -80,6 +81,28 @@ Retrieve all conversations the logged-in user is participating in. Conversations
       "unread_count": 0
     }
   ]
+}
+```
+
+---
+
+### `GET /api/v1/chat/conversations/credit-check/<uuid:recipient_id>/`
+
+#### Description
+Checks whether a coach sending a message to `recipient_id` requires spending a cold-message credit or is free because of an active/existing conversation or a paid-client relationship (confirmed/completed session booking, connected/authorized pay-per-minute call, or pay-per-text usage).
+
+#### Auth
+* Required (Authenticated)
+
+#### Response Payload Reference (200 OK)
+```json
+{
+  "recipient_id": "e2c8846c-c9de-4b68-80f0-c6517be6783d",
+  "conversation_id": "c393bc3c-c9de-4b68-80f0-c6517be6783d",
+  "is_paid_client": true,
+  "has_existing_conversation": false,
+  "requires_cold_credit": false,
+  "cold_message_credits": 5
 }
 ```
 

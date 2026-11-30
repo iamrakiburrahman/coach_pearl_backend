@@ -876,3 +876,195 @@ class PresenceServiceTests(TransactionTestCase):
         await user.arefresh_from_db()
         self.assertFalse(user.is_online)
         self.assertIsNotNone(user.last_online)
+
+
+class CoachPaidClientMessagingTests(APITestCase):
+    def setUp(self):
+        from decimal import Decimal
+        self.coach_user = User.objects.create_user(
+            email="coach_builder@example.com",
+            password="Password@123",
+            role=User.Roles.COACH,
+        )
+        self.coach_profile = CoachProfile.objects.create(
+            user=self.coach_user,
+            name="Coach Demo",
+            verified=True,
+            status=CoachProfile.CoachStatus.APPROVED,
+            per_text_rate=Decimal("1.50"),
+        )
+
+        self.bob = User.objects.create_user(
+            email="bob_builder@example.com",
+            password="Password@123",
+            role=User.Roles.USER,
+        )
+        UserProfile.objects.create(user=self.bob, full_name="Bob the Builder")
+
+        self.caller_client = User.objects.create_user(
+            email="call_client@example.com",
+            password="Password@123",
+            role=User.Roles.USER,
+        )
+        UserProfile.objects.create(user=self.caller_client, full_name="Call Client")
+
+        self.stranger = User.objects.create_user(
+            email="stranger_user@example.com",
+            password="Password@123",
+            role=User.Roles.USER,
+        )
+        UserProfile.objects.create(user=self.stranger, full_name="Random Stranger")
+
+        self.conversations_url = reverse('conversation-list')
+
+    def test_booked_session_unlocks_free_coach_messaging_with_zero_credits(self):
+        import datetime
+        from decimal import Decimal
+        from django.utils import timezone
+        from apps.coaches.models import Service, Schedule, BookingSession, CoachColdMessageCredit
+        from apps.finance.models import ServicePayment
+        from apps.finance.services.webhooks import process_mock_payment_webhook
+
+        service = Service.objects.create(
+            coach=self.coach_profile,
+            title="Strategy Session",
+            duration=45,
+            price=Decimal("75.00"),
+        )
+        schedule = Schedule.objects.create(
+            coach=self.coach_profile,
+            title="Strategy Session with Bob",
+            start_time=timezone.now() + datetime.timedelta(days=1),
+            end_time=timezone.now() + datetime.timedelta(days=1, minutes=45),
+        )
+        booking = BookingSession.objects.create(
+            coach=self.coach_profile,
+            user=self.bob,
+            service=service,
+            schedule=schedule,
+            status='PENDING',
+        )
+        ServicePayment.objects.create(
+            booking=booking,
+            user=self.bob,
+            coach=self.coach_profile,
+            amount=Decimal("75.00"),
+            commission_rate=Decimal("10.00"),
+            platform_fee=Decimal("7.50"),
+            net_amount=Decimal("67.50"),
+            currency="USD",
+            payment_method="stripe",
+            transaction_id="cs_demo_bob_001",
+            status="PENDING",
+        )
+
+        # Confirm booking via webhook -> marks CONFIRMED & auto-creates DIRECT conversation
+        process_mock_payment_webhook("cs_demo_bob_001", "SUCCEEDED")
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, "CONFIRMED")
+
+        # Coach has 0 cold credits
+        CoachColdMessageCredit.objects.get_or_create(coach=self.coach_profile, defaults={"balance": 0})
+        self.client.force_authenticate(user=self.coach_user)
+
+        # Upcoming sessions returns client's user_id for direct message button
+        upcoming_resp = self.client.get(reverse('upcoming-sessions'))
+        self.assertEqual(upcoming_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(upcoming_resp.data['results'][0]['user_id'], str(self.bob.id))
+
+        # Credit check confirms free client messaging
+        check_resp = self.client.get(
+            reverse('conversation-credit-check', kwargs={'recipient_id': self.bob.id})
+        )
+        self.assertEqual(check_resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(check_resp.data['is_paid_client'])
+        self.assertFalse(check_resp.data['requires_cold_credit'])
+        self.assertIsNotNone(check_resp.data['conversation_id'])
+
+        # Coach sends first message to Bob without spending any credits
+        send_resp = self.client.post(self.conversations_url, {
+            "recipient_id": str(self.bob.id),
+            "message": "Hi Bob, can we move tomorrow's session by 30 minutes?",
+        })
+        self.assertEqual(send_resp.status_code, status.HTTP_201_CREATED)
+        credit_wallet = CoachColdMessageCredit.objects.get(coach=self.coach_profile)
+        self.assertEqual(credit_wallet.balance, 0)
+
+    def test_completed_call_unlocks_free_coach_messaging_with_zero_credits(self):
+        from apps.coaches.models import CoachColdMessageCredit
+        conv = Conversation.objects.create(type="DIRECT")
+        ConversationParticipant.objects.create(conversation=conv, user=self.caller_client)
+        ConversationParticipant.objects.create(conversation=conv, user=self.coach_user)
+        Call.objects.create(
+            conversation=conv,
+            caller=self.caller_client,
+            receiver=self.coach_user,
+            type=Call.CallType.AUDIO,
+            status=Call.CallStatus.COMPLETED,
+            duration_seconds=180,
+        )
+
+        self.client.force_authenticate(user=self.coach_user)
+        check_resp = self.client.get(
+            reverse('conversation-credit-check', kwargs={'recipient_id': self.caller_client.id})
+        )
+        self.assertEqual(check_resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(check_resp.data['is_paid_client'])
+        self.assertFalse(check_resp.data['requires_cold_credit'])
+
+        msg_resp = self.client.post(self.conversations_url, {
+            "recipient_id": str(self.caller_client.id),
+            "message": "Thanks for the call! Here is your follow-up note.",
+        })
+        self.assertEqual(msg_resp.status_code, status.HTTP_201_CREATED)
+        credit_wallet = CoachColdMessageCredit.objects.get(coach=self.coach_profile)
+        self.assertEqual(credit_wallet.balance, 0)
+
+    def test_unconnected_stranger_requires_cold_credit_and_user_still_pays(self):
+        from apps.coaches.models import CoachColdMessageCredit, ColdMessageCreditTransaction
+        from apps.coaches.services.credit import add_cold_message_credits
+
+        self.client.force_authenticate(user=self.coach_user)
+        check_resp = self.client.get(
+            reverse('conversation-credit-check', kwargs={'recipient_id': self.stranger.id})
+        )
+        self.assertEqual(check_resp.status_code, status.HTTP_200_OK)
+        self.assertFalse(check_resp.data['is_paid_client'])
+        self.assertTrue(check_resp.data['requires_cold_credit'])
+
+        # 0 credits -> blocked from cold-messaging stranger
+        blocked_resp = self.client.post(self.conversations_url, {
+            "recipient_id": str(self.stranger.id),
+            "message": "Hello stranger!",
+        })
+        self.assertEqual(blocked_resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Grant 2 credits -> 1st message uses 1 credit, 2nd message in thread is free
+        add_cold_message_credits(
+            coach_profile=self.coach_profile,
+            amount=2,
+            transaction_type=ColdMessageCreditTransaction.TransactionType.MANUAL_PURCHASE,
+        )
+        first_resp = self.client.post(self.conversations_url, {
+            "recipient_id": str(self.stranger.id),
+            "message": "Hi there!",
+        })
+        self.assertEqual(first_resp.status_code, status.HTTP_201_CREATED)
+        wallet = CoachColdMessageCredit.objects.get(coach=self.coach_profile)
+        self.assertEqual(wallet.balance, 1)
+
+        second_resp = self.client.post(self.conversations_url, {
+            "recipient_id": str(self.stranger.id),
+            "message": "Second message in active conversation",
+        })
+        self.assertEqual(second_resp.status_code, status.HTTP_201_CREATED)
+        wallet.refresh_from_db()
+        self.assertEqual(wallet.balance, 1)
+
+        # User -> Coach STILL enforces pay-per-text (cannot send free without card)
+        self.client.force_authenticate(user=self.stranger)
+        user_send_resp = self.client.post(self.conversations_url, {
+            "recipient_id": str(self.coach_user.id),
+            "message": "Replying as user",
+        })
+        self.assertEqual(user_send_resp.status_code, status.HTTP_400_BAD_REQUEST)

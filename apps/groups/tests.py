@@ -962,6 +962,76 @@ class GroupJoinRequestAPITests(APITestCase):
         self.assertEqual(report_post.status, 'RESOLVED')
         self.assertEqual(self.client.get(reports_url).data['count'], 0)
 
+    def test_group_owner_and_admin_remove_member(self):
+        extra_member = User.objects.create_user(
+            email="harasser@example.com",
+            password="password123",
+            username="harasser",
+        )
+        GroupMembership.objects.create(
+            group=self.private_group,
+            user=extra_member,
+            role=MembershipRole.MEMBER,
+        )
+        GroupMembership.objects.create(
+            group=self.private_group,
+            user=self.applicant,
+            role=MembershipRole.MEMBER,
+        )
+        self.private_group.member_count = 4
+        self.private_group.save(update_fields=['member_count'])
+
+        # Regular member cannot remove anyone
+        self.client.force_authenticate(user=self.applicant)
+        remove_url = reverse(
+            'group-member-remove',
+            kwargs={'group_id': self.private_group.id, 'user_id': extra_member.id},
+        )
+        self.assertEqual(
+            self.client.post(remove_url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Admin cannot remove group owner or another admin (owner)
+        self.client.force_authenticate(user=self.admin)
+        remove_owner_url = reverse(
+            'group-member-remove',
+            kwargs={'group_id': self.private_group.id, 'user_id': self.owner.id},
+        )
+        self.assertEqual(
+            self.client.post(remove_owner_url).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Admin CAN remove a regular member
+        resp_admin = self.client.post(remove_url)
+        self.assertEqual(resp_admin.status_code, status.HTTP_200_OK)
+        self.assertFalse(
+            GroupMembership.objects.filter(
+                group=self.private_group,
+                user=extra_member,
+            ).exists()
+        )
+        self.private_group.refresh_from_db()
+        self.assertEqual(self.private_group.member_count, 3)
+
+        # Owner can also remove an admin via DELETE
+        remove_admin_url = reverse(
+            'group-member-remove',
+            kwargs={'group_id': self.private_group.id, 'user_id': self.admin.id},
+        )
+        self.client.force_authenticate(user=self.owner)
+        resp_owner = self.client.delete(remove_admin_url)
+        self.assertEqual(resp_owner.status_code, status.HTTP_200_OK)
+        self.assertFalse(
+            GroupMembership.objects.filter(
+                group=self.private_group,
+                user=self.admin,
+            ).exists()
+        )
+        self.private_group.refresh_from_db()
+        self.assertEqual(self.private_group.member_count, 2)
+
 
 
 

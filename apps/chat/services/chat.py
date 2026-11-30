@@ -42,6 +42,22 @@ def get_conversation_messages(user, conversation_id):
     ).order_by('-created_at')
 
 
+def get_direct_conversation_between(user1, user2):
+    """
+    Finds an existing DIRECT conversation between user1 and user2 without creating one.
+    Returns None if no direct conversation exists.
+    """
+    if not user1 or not user2 or user1 == user2:
+        return None
+
+    conversations = Conversation.objects.filter(type='DIRECT', participants__user=user1)
+    for conv in conversations:
+        participants = list(ConversationParticipant.objects.filter(conversation=conv).values_list('user_id', flat=True))
+        if len(participants) == 2 and user2.id in participants:
+            return conv
+    return None
+
+
 def get_or_create_direct_conversation(user1, user2):
     """
     Get or create a DIRECT conversation between user1 and user2.
@@ -119,6 +135,14 @@ def create_message(sender, conversation, message_text):
                 raise ValidationError({"detail": "Cannot send message to an inactive coach."})
 
     with transaction.atomic():
+        if recipient:
+            from apps.coaches.services.credit import charge_coach_cold_credit_if_needed
+            charge_coach_cold_credit_if_needed(
+                sender=sender,
+                recipient=recipient,
+                conversation=conversation,
+            )
+
         msg = ConversationMessage.objects.create(
             conversation=conversation,
             sender=sender,

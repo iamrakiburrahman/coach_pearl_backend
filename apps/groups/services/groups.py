@@ -334,6 +334,55 @@ def remove_group_admin(owner_user, group, target_user):
     return membership
 
 
+def remove_group_member(actor_user, group, target_user) -> None:
+    """
+    Removes a member from a group.
+
+    - Owners can remove any member or admin (except themselves).
+    - Admins can remove regular members, but cannot remove the owner or other admins.
+    """
+    is_staff = bool(getattr(actor_user, 'is_staff', False))
+    is_owner = group.owner_id == actor_user.id or is_staff
+    actor_membership = group.memberships.filter(user=actor_user).first()
+    is_admin = bool(
+        actor_membership
+        and actor_membership.role in [MembershipRole.OWNER, MembershipRole.ADMIN]
+    )
+
+    if not (is_owner or is_admin):
+        raise PermissionDenied("Only group admins or owners can remove members.")
+
+    if target_user.id == group.owner_id:
+        raise ValidationError({"detail": "Group owner cannot be removed from the group."})
+
+    if target_user.id == actor_user.id:
+        raise ValidationError({"detail": "Use the leave endpoint to leave the group."})
+
+    membership = GroupMembership.objects.filter(group=group, user=target_user).first()
+    if not membership:
+        raise ValidationError({"detail": "User is not a member of this group."})
+
+    if membership.role == MembershipRole.ADMIN and not is_owner:
+        raise PermissionDenied("Only the group owner can remove group admins.")
+
+    with transaction.atomic():
+        membership.delete()
+        group.member_count = GroupMembership.objects.filter(group=group).count()
+        group.save(update_fields=['member_count'])
+
+        try:
+            from apps.main.models import Notification
+            Notification.objects.create(
+                user=target_user,
+                created_by=actor_user,
+                title="Removed from Group",
+                body=f"You have been removed from group '{group.name}'.",
+                type="GROUP_MEMBER_REMOVED"
+            )
+        except Exception:
+            pass
+
+
 def get_group_admins(group):
     """
     Returns the queryset of admins for a group (including members with role ADMIN and OWNER).

@@ -21,6 +21,8 @@ urlpatterns = [
     path('sessions/<uuid:id>/cancel/', views.CancelBookingSessionView.as_view(), name='user-cancel-session'),
     path('sessions/<uuid:id>/reschedule/', views.RequestRescheduleSessionView.as_view(), name='user-reschedule-session'),
     path('sessions/reschedule-requests/', views.UserRescheduleRequestListView.as_view(), name='user-reschedule-requests-list'),
+    path('sessions/reschedule-requests/<uuid:id>/accept/', views.UserAcceptRescheduleRequestView.as_view(), name='user-accept-reschedule-request'),
+    path('sessions/reschedule-requests/<uuid:id>/reject/', views.UserRejectRescheduleRequestView.as_view(), name='user-reject-reschedule-request'),
     path('sessions/reschedule-requests/<uuid:id>/cancel/', views.UserCancelRescheduleRequestView.as_view(), name='user-cancel-reschedule-request'),
     path('sessions/<uuid:id>/join-session/', views.JoinBookingSessionView.as_view(), name='user-join-session'),
 

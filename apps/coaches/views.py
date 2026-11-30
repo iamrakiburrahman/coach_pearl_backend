@@ -37,15 +37,18 @@ from .serializers import (
     JoinBookingSessionResponseSerializer,
     CoachActiveStatusSerializer,
     CoachActiveStatusResponseSerializer,
+    RequestRescheduleSerializer,
     BookingRescheduleRequestSerializer,
     RescheduleRejectSerializer
 )
 from .services import coaches as coach_service
 from .services.bookings import get_available_slots, initiate_booking, get_upcoming_sessions, complete_booking_session
 from .services.reschedule import (
+    create_coach_reschedule_request,
     get_coach_reschedule_requests,
     accept_reschedule_request,
-    reject_reschedule_request
+    reject_reschedule_request,
+    cancel_user_reschedule_request,
 )
 from .services.session_call import join_booking_session
 from .services.stripe_connect import (
@@ -1020,7 +1023,52 @@ class CoachRescheduleRequestListView(generics.ListAPIView):
 
     def get_queryset(self):
         status_filter = self.request.query_params.get('status')
-        return get_coach_reschedule_requests(self.request.user, status_filter=status_filter)
+        direction = self.request.query_params.get('direction')
+        return get_coach_reschedule_requests(
+            self.request.user,
+            status_filter=status_filter,
+            direction=direction,
+        )
+
+
+class CoachRequestRescheduleSessionView(generics.GenericAPIView):
+    """
+    POST /api/v1/coaches/sessions/<uuid:id>/reschedule/
+    Submit a reschedule request from the coach to the client for an upcoming session.
+    """
+    permission_classes = [IsCoach]
+    serializer_class = RequestRescheduleSerializer
+
+    def post(self, request, id):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        reschedule_req = create_coach_reschedule_request(
+            coach_user=request.user,
+            booking_id=id,
+            selected_date=serializer.validated_data['date'],
+            start_time=serializer.validated_data['start_time'],
+            reason=serializer.validated_data.get('reason'),
+        )
+        response_serializer = BookingRescheduleRequestSerializer(reschedule_req, context={'request': request})
+        return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+
+
+class CoachCancelRescheduleRequestView(generics.GenericAPIView):
+    """
+    POST /api/v1/coaches/sessions/reschedule-requests/<uuid:id>/cancel/
+    Cancel a pending reschedule request created by the coach.
+    """
+    permission_classes = [IsCoach]
+    serializer_class = BookingRescheduleRequestSerializer
+
+    def post(self, request, id):
+        reschedule_req = cancel_user_reschedule_request(
+            user=request.user,
+            request_id=id,
+        )
+        serializer = self.get_serializer(reschedule_req, context={'request': request})
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
 
 class CoachAcceptRescheduleRequestView(generics.GenericAPIView):

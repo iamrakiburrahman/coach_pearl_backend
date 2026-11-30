@@ -23,6 +23,7 @@ from apps.accounts.serializers import SimpleUserSerializer
 from .services.chat import (
     get_conversations_for_user,
     get_conversation_messages,
+    get_direct_conversation_between,
     send_message_by_recipient_id,
     create_message,
     mark_conversation_as_seen
@@ -134,6 +135,30 @@ class MarkAsSeenView(APIView):
         return Response({
             "success": True,
             "marked_as_seen_count": updated_count
+        }, status=status.HTTP_200_OK)
+
+
+class CoachMessageCreditCheckView(APIView):
+    """
+    GET /api/v1/chat/conversations/credit-check/<uuid:recipient_id>/
+    Checks whether a coach sending a message to `recipient_id` requires
+    a cold-message credit or is free due to an existing chat / paid client service.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, recipient_id, *args, **kwargs):
+        recipient = get_object_or_404(User, id=recipient_id)
+        conversation = get_direct_conversation_between(request.user, recipient)
+        from apps.coaches.services.credit import get_coach_message_eligibility
+        eligibility = get_coach_message_eligibility(
+            coach_user=request.user,
+            recipient_user=recipient,
+            conversation=conversation,
+        )
+        return Response({
+            "recipient_id": str(recipient.id),
+            "conversation_id": str(conversation.id) if conversation else None,
+            **eligibility,
         }, status=status.HTTP_200_OK)
 
 

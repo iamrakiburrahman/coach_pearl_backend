@@ -9,7 +9,7 @@ from rest_framework import status
 from unittest.mock import patch, MagicMock
 from apps.coaches.models import (
     CoachProfile, CoachCertification, Availability, Unavailability, Service,
-    Schedule, BookingSession, CoachStripeAccount, CoachWallet, PayoutRequest, WalletTransaction,
+    Schedule, BookingSession, BookingRescheduleRequest, CoachStripeAccount, CoachWallet, PayoutRequest, WalletTransaction,
     BiddingSession, BiddingSlot, CoachBid, BiddingLotteryTicket, BiddingTicketPurchase
 )
 from apps.finance.models import ServicePayment
@@ -2702,6 +2702,109 @@ class CoachRescheduleAPITest(APITestCase):
         accept_url = reverse('coach-accept-reschedule', kwargs={'id': self.reschedule_req.id})
         response = self.client.post(accept_url)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_coach_can_request_reschedule_and_user_approves_or_declines(self):
+        from apps.coaches.models import Availability
+        from apps.main.models import Notification
+
+        # Clear initial client-initiated request so coach can submit a fresh one
+        self.reschedule_req.status = BookingRescheduleRequest.RescheduleStatus.CANCELLED
+        self.reschedule_req.save(update_fields=['status'])
+
+        target_dt = now() + datetime.timedelta(days=4)
+        Availability.objects.get_or_create(
+            coach=self.coach_profile,
+            day_of_week=target_dt.strftime('%A').upper(),
+            defaults={'start_time': datetime.time(9, 0), 'end_time': datetime.time(18, 0)},
+        )
+
+        # 1. Coach sends reschedule request -> status PENDING, original schedule unchanged
+        original_start = self.schedule.start_time
+        self.client.force_authenticate(user=self.coach_user)
+        coach_req_url = reverse('coach-reschedule-session', kwargs={'id': self.booking.id})
+        req_resp = self.client.post(coach_req_url, {
+            'date': target_dt.date().strftime('%Y-%m-%d'),
+            'start_time': '11:00:00',
+            'reason': 'Emergency travel conflict',
+        })
+        self.assertEqual(req_resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(req_resp.data['status'], 'PENDING')
+        self.assertEqual(req_resp.data['requested_by_role'], 'coach')
+        self.assertEqual(req_resp.data['direction'], 'outgoing')
+
+        self.schedule.refresh_from_db()
+        self.assertEqual(self.schedule.start_time, original_start)
+
+        req_id = req_resp.data['id']
+
+        # 2. Coach CANNOT self-approve their own reschedule request
+        self_accept_url = reverse('coach-accept-reschedule', kwargs={'id': req_id})
+        self.assertEqual(self.client.post(self_accept_url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # 3. Coach list ?direction=incoming excludes outgoing, ?direction=outgoing includes it
+        incoming_resp = self.client.get(reverse('coach-reschedule-requests-list'), {'status': 'PENDING', 'direction': 'incoming'})
+        self.assertEqual(len(incoming_resp.data['results']), 0)
+        outgoing_resp = self.client.get(reverse('coach-reschedule-requests-list'), {'status': 'PENDING', 'direction': 'outgoing'})
+        self.assertEqual(len(outgoing_resp.data['results']), 1)
+
+        # 4. User sees incoming request and approves it -> schedule moves to 11:00 & coach notified
+        self.client.force_authenticate(user=self.client_user)
+        user_list = self.client.get(reverse('user-reschedule-requests-list'), {'status': 'PENDING', 'direction': 'incoming'})
+        self.assertEqual(len(user_list.data['results']), 1)
+        self.assertEqual(user_list.data['results'][0]['id'], req_id)
+        self.assertEqual(user_list.data['results'][0]['direction'], 'incoming')
+
+        user_accept_url = reverse('user-accept-reschedule-request', kwargs={'id': req_id})
+        accept_resp = self.client.post(user_accept_url)
+        self.assertEqual(accept_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(accept_resp.data['status'], 'ACCEPTED')
+
+        self.schedule.refresh_from_db()
+        self.assertNotEqual(self.schedule.start_time, original_start)
+        self.assertTrue(
+            Notification.objects.filter(user=self.coach_user, type='SESSION_RESCHEDULE_ACCEPTED').exists()
+        )
+
+        # 5. Coach requests another time, user declines -> original schedule preserved
+        target_dt2 = now() + datetime.timedelta(days=5)
+        Availability.objects.get_or_create(
+            coach=self.coach_profile,
+            day_of_week=target_dt2.strftime('%A').upper(),
+            defaults={'start_time': datetime.time(9, 0), 'end_time': datetime.time(18, 0)},
+        )
+        self.client.force_authenticate(user=self.coach_user)
+        req_resp2 = self.client.post(coach_req_url, {
+            'date': target_dt2.date().strftime('%Y-%m-%d'),
+            'start_time': '15:00:00',
+            'reason': 'Doctor appointment',
+        })
+        self.assertEqual(req_resp2.status_code, status.HTTP_201_CREATED)
+        req_id2 = req_resp2.data['id']
+
+        prev_start = self.schedule.start_time
+        self.client.force_authenticate(user=self.client_user)
+        user_reject_url = reverse('user-reject-reschedule-request', kwargs={'id': req_id2})
+        reject_resp = self.client.post(user_reject_url, {'reason': 'Time does not work'})
+        self.assertEqual(reject_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(reject_resp.data['status'], 'REJECTED')
+        self.schedule.refresh_from_db()
+        self.assertEqual(self.schedule.start_time, prev_start)
+        self.assertTrue(
+            Notification.objects.filter(user=self.coach_user, type='SESSION_RESCHEDULE_REJECTED').exists()
+        )
+
+        # 6. Coach can cancel their own pending request
+        req_resp3 = None
+        self.client.force_authenticate(user=self.coach_user)
+        req_resp3 = self.client.post(coach_req_url, {
+            'date': target_dt2.date().strftime('%Y-%m-%d'),
+            'start_time': '16:00:00',
+        })
+        self.assertEqual(req_resp3.status_code, status.HTTP_201_CREATED)
+        cancel_url = reverse('coach-cancel-reschedule', kwargs={'id': req_resp3.data['id']})
+        cancel_resp = self.client.post(cancel_url)
+        self.assertEqual(cancel_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(cancel_resp.data['status'], 'CANCELLED')
 
 
 

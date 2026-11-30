@@ -37,7 +37,9 @@ This index lists available API endpoints and links to the per-app reference page
 - [GET  /api/v1/user/sessions/upcoming/](endpoints/user.md) — Retrieve upcoming sessions with coach cancellation policy and can_cancel flag (authenticated, paginated)
 - [POST /api/v1/user/sessions/<uuid:id>/cancel/](endpoints/user.md) — Cancel a booked session enforcing coach cancellation window and releasing slot (authenticated)
 - [POST /api/v1/user/sessions/<uuid:id>/reschedule/](endpoints/user.md) — Request to reschedule an upcoming booking session to a new slot (authenticated)
-- [GET  /api/v1/user/sessions/reschedule-requests/](endpoints/user.md) — List the authenticated user's reschedule requests with status filter (authenticated, paginated)
+- [GET  /api/v1/user/sessions/reschedule-requests/](endpoints/user.md) — List the authenticated user's reschedule requests (both sent by user and incoming from coach) with status and direction filters (authenticated, paginated)
+- [POST /api/v1/user/sessions/reschedule-requests/<uuid:id>/accept/](endpoints/user.md) — Approve a pending coach-initiated reschedule request and update session schedule (authenticated)
+- [POST /api/v1/user/sessions/reschedule-requests/<uuid:id>/reject/](endpoints/user.md) — Decline a pending coach-initiated reschedule request with optional reason (authenticated)
 - [POST /api/v1/user/sessions/reschedule-requests/<uuid:id>/cancel/](endpoints/user.md) — Cancel a pending reschedule request (authenticated)
 - [POST /api/v1/user/sessions/<uuid:id>/join-session/](endpoints/user.md) — Join Agora RTC audio/video session for a booking (authenticated user, available from 5 mins before start)
 
@@ -110,9 +112,11 @@ This index lists available API endpoints and links to the per-app reference page
 - [GET  /api/v1/coaches/sessions/upcoming/](endpoints/coaches/services_bookings.md) — List upcoming booked sessions (authenticated verified coach only)
 - [POST /api/v1/coaches/sessions/<uuid:id>/complete/](endpoints/coaches/services_bookings.md) — Mark booking session as completed and release pending earnings to withdrawable wallet balance (authenticated)
 - [POST /api/v1/coaches/sessions/<uuid:id>/join-session/](endpoints/coaches/services_bookings.md) — Join Agora RTC audio/video session for a booking (authenticated coach, available from 5 mins before start)
-- [GET  /api/v1/coaches/sessions/reschedule-requests/](endpoints/coaches/services_bookings.md) — List incoming session reschedule requests with status filter (authenticated coach only, paginated)
-- [POST /api/v1/coaches/sessions/reschedule-requests/<uuid:id>/accept/](endpoints/coaches/services_bookings.md) — Accept a pending reschedule request and update booking schedule (authenticated coach only)
-- [POST /api/v1/coaches/sessions/reschedule-requests/<uuid:id>/reject/](endpoints/coaches/services_bookings.md) — Reject a pending reschedule request with optional reason (authenticated coach only)
+- [POST /api/v1/coaches/sessions/<uuid:id>/reschedule/](endpoints/coaches/services_bookings.md) — Submit a reschedule request from the coach to the client for an upcoming session (authenticated coach only)
+- [GET  /api/v1/coaches/sessions/reschedule-requests/](endpoints/coaches/services_bookings.md) — List session reschedule requests with status and direction filters (authenticated coach only, paginated)
+- [POST /api/v1/coaches/sessions/reschedule-requests/<uuid:id>/accept/](endpoints/coaches/services_bookings.md) — Accept a pending client reschedule request and update booking schedule (authenticated coach only)
+- [POST /api/v1/coaches/sessions/reschedule-requests/<uuid:id>/reject/](endpoints/coaches/services_bookings.md) — Reject a pending client reschedule request with optional reason (authenticated coach only)
+- [POST /api/v1/coaches/sessions/reschedule-requests/<uuid:id>/cancel/](endpoints/coaches/services_bookings.md) — Cancel a pending reschedule request created by the coach (authenticated coach only)
 - [GET  /api/v1/coaches/stats/earning/](endpoints/coaches/wallet_payouts.md) — Retrieve earning stats (net this month, lifetime, rating, total coached minutes) (authenticated verified coach only)
 - [GET  /api/v1/coaches/stats/monthly-earning/](endpoints/coaches/wallet_payouts.md) — Retrieve monthly earning details and session breakdown for current or selected month (authenticated coach only)
 - [POST /api/v1/coaches/connect-stripe/](endpoints/coaches/wallet_payouts.md) — Trigger Stripe Connect onboarding flow and create connected account (authenticated verified coach only)
@@ -159,6 +163,7 @@ This index lists available API endpoints and links to the per-app reference page
 ### Chat & Calling
 
 - [GET  /api/v1/chat/conversations/](endpoints/chat.md) — List conversations for the authenticated user (authenticated, paginated)
+- [GET  /api/v1/chat/conversations/credit-check/<uuid:recipient_id>/](endpoints/chat.md) — Check whether messaging a recipient requires a coach cold-message credit or is free via paid service (authenticated)
 - [POST /api/v1/chat/conversations/](endpoints/chat.md) — Send a message to another user / initiate direct conversation (authenticated)
 - [GET  /api/v1/chat/conversations/<uuid:conversation_id>/messages/](endpoints/chat.md) — List messages in a conversation (authenticated, paginated)
 - [POST /api/v1/chat/conversations/<uuid:conversation_id>/messages/](endpoints/chat.md) — Send a message inside an existing conversation (authenticated)
