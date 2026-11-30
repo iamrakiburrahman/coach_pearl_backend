@@ -230,6 +230,9 @@ def accept_group_invite(invite, user):
     if invite.status != 'PENDING':
         raise ValidationError("This invitation is not pending.")
 
+    from apps.finance.services.entitlements import check_group_joining_entitlement
+    check_group_joining_entitlement(user)
+
     with transaction.atomic():
         invite.status = 'ACCEPTED'
         invite.save()
@@ -403,6 +406,9 @@ def handle_group_join(user, group):
     if group.owner == user or group.memberships.filter(user=user).exists():
         raise ValidationError({"detail": "You are already a member of this group."})
 
+    from apps.finance.services.entitlements import check_group_joining_entitlement
+    check_group_joining_entitlement(user)
+
     if group.privacy == PrivacyLevel.PUBLIC:
         with transaction.atomic():
             membership = GroupMembership.objects.create(
@@ -496,6 +502,9 @@ def accept_group_join_request(admin_user, join_request):
 
     if join_request.status != GroupJoinRequestStatus.PENDING:
         raise ValidationError({"detail": "Only pending join requests can be accepted."})
+
+    from apps.finance.services.entitlements import check_group_joining_entitlement
+    check_group_joining_entitlement(join_request.user)
 
     with transaction.atomic():
         join_request.status = GroupJoinRequestStatus.ACCEPTED

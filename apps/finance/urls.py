@@ -7,6 +7,7 @@ urlpatterns = [
     path('discounts/check/', views.DiscountCheckView.as_view(), name='finance-discounts-check'),
     path('subscriptions/current/', views.CurrentSubscriptionView.as_view(), name='current-subscription'),
     path('subscriptions/checkout/', views.SubscribeCheckoutView.as_view(), name='subscription-checkout'),
+    path('subscriptions/confirm/', views.ConfirmSubscriptionPaymentView.as_view(), name='subscription-confirm'),
     path('subscriptions/cancel/', views.CancelSubscriptionView.as_view(), name='subscription-cancel'),
     path('webhook/', views.MockPaymentWebhookView.as_view(), name='mock-payment-webhook'),
     path('financial-stats/', DashboardFinancialStatsView.as_view(), name='finance-financial-stats'),

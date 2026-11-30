@@ -7,7 +7,8 @@ Back to index: [ENDPOINT_LIST.md](../ENDPOINT_LIST.md)
 - `GET /api/v1/finance/plans/` — List active subscription plans available for authenticated user or coach
 - `POST /api/v1/finance/discounts/check/` — Check and preview applicable discount for a subscription plan
 - `GET /api/v1/finance/subscriptions/current/` — Retrieve authenticated user's current active subscription
-- `POST /api/v1/finance/subscriptions/checkout/` — Initiate subscription purchase flow for user or coach
+- `POST /api/v1/finance/subscriptions/checkout/` — Initiate subscription purchase flow (`payment_sheet` or `checkout_session`) for user or coach
+- `POST /api/v1/finance/subscriptions/confirm/` — Verify and activate a `PENDING` subscription directly with Stripe
 - `POST /api/v1/finance/subscriptions/cancel/` — Cancel current active subscription
 - `POST /api/v1/finance/webhook/` — Process Stripe/mock payment webhook (confirms booking sessions & activates plan subscriptions)
 - `POST /api/v1/finance/payment-method/setup/` — Create Stripe SetupIntent to attach card off-session
@@ -218,13 +219,33 @@ Initiates a subscription purchase flow for a user or coach. Validates that the r
 ```json
 {
   "plan_id": "e2c8846c-c9de-4b68-80f0-c6517be6783d",
-  "discount_code": "OPTIONAL_CODE"
+  "discount_code": "OPTIONAL_CODE",
+  "payment_mode": "payment_sheet"
 }
 ```
+*(Note: `payment_mode` can be `"payment_sheet"` for native in-app Stripe PaymentSheet returning `client_secret`, or `"checkout_session"` returning `payment_link`.)*
 
 ### Response Payload Reference
 
-Success example with discounted payment link (201 Created):
+Success example with `payment_sheet` (201 Created):
+
+```json
+{
+  "subscription_id": "b1b2c3d4-e5f6-7a8b-9c0d-e1f2a3b4c5d6",
+  "plan_id": "e2c8846c-c9de-4b68-80f0-c6517be6783d",
+  "plan_name": "User Premium Plan",
+  "original_amount": "29.99",
+  "discount_amount": "10.00",
+  "final_amount": "19.99",
+  "amount": "19.99",
+  "currency": "USD",
+  "transaction_id": "pi_3ABC...",
+  "payment_status": "PENDING",
+  "payment_link": null,
+  "client_secret": "pi_3ABC..._secret_xyz",
+  "is_free": false
+}
+```
 
 ```json
 {
@@ -269,6 +290,30 @@ Error example (400 Bad Request - Mismatched role or plan):
   "detail": "This plan type (COACH) is not eligible for your role (user)."
 }
 ```
+
+---
+
+## `POST /api/v1/finance/subscriptions/confirm/`
+
+### Description
+
+Verifies a `PENDING` subscription with Stripe (`PaymentIntent` or `CheckoutSession`) and activates it immediately once Stripe confirms payment succeeded (granting any configured subscription entitlements such as coach cold-start credits).
+
+### Auth
+
+- `Bearer Token (JWT)` required
+
+### Request Payload Reference
+
+```json
+{
+  "subscription_id": "b1b2c3d4-e5f6-7a8b-9c0d-e1f2a3b4c5d6"
+}
+```
+
+### Response Payload Reference (200 OK)
+
+Returns the updated `SubscriptionSerializer` payload (`status: "ACTIVE"` once confirmed).
 
 ---
 

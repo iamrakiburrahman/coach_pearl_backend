@@ -31,7 +31,7 @@ def list_active_plans_for_user(user, plan_type: Optional[str] = None) -> QuerySe
     else:
         target_type = get_user_plan_type(user)
 
-    return Plan.objects.filter(type=target_type, is_active=True)
+    return Plan.objects.filter(type=target_type, is_active=True).order_by('price', 'name')
 
 def get_current_active_subscription(user) -> Optional[Subscription]:
     """
@@ -50,15 +50,20 @@ def get_current_active_subscription(user) -> Optional[Subscription]:
             
     return None
 
-def initiate_subscription_checkout(user, plan_id: str, discount_code: Optional[str] = None) -> dict:
+def initiate_subscription_checkout(
+    user,
+    plan_id: str,
+    discount_code: Optional[str] = None,
+    payment_mode: str = 'checkout_session',
+) -> dict:
     """
     Initiates subscription purchase flow for user or coach:
     - Validates plan existence and active status.
     - Validates plan type against user's role.
     - Resolves eligible discount (auto-applied or via code).
     - If 100% free, activates subscription immediately without payment redirect.
-    - Creates a PENDING Subscription record and generates Stripe Checkout session for discounted amount.
-    - Returns payment link and checkout session details.
+    - Supports 'payment_sheet' (native Stripe PaymentIntent client_secret for in-app checkout)
+      and 'checkout_session' (Stripe Checkout hosted link).
     """
     plan = get_object_or_404(Plan, id=plan_id, is_active=True)
     expected_type = get_user_plan_type(user)
@@ -115,6 +120,9 @@ def initiate_subscription_checkout(user, plan_id: str, discount_code: Optional[s
                 final_amount=final_amount
             )
 
+        from apps.finance.services.entitlements import grant_subscription_entitlements
+        grant_subscription_entitlements(subscription)
+
         try:
             from apps.dashboard.services.admin_notification_service import create_admin_notification
             from apps.main.models import AdminNotification
@@ -148,10 +156,12 @@ def initiate_subscription_checkout(user, plan_id: str, discount_code: Optional[s
             "transaction_id": tx_id,
             "payment_status": subscription.status,
             "payment_link": None,
+            "client_secret": None,
             "is_free": True
         }
 
     transaction_id = f"sub_stripe_session_{uuid.uuid4()}"
+    client_secret = None
 
     subscription = Subscription.objects.create(
         user=user,
@@ -167,56 +177,94 @@ def initiate_subscription_checkout(user, plan_id: str, discount_code: Optional[s
     frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000') or 'http://localhost:3000'
     frontend_url = frontend_url.rstrip('/')
 
-    payment_link = f"https://checkout.stripe.com/pay/{transaction_id}"
+    payment_link: Optional[str] = f"https://checkout.stripe.com/pay/{transaction_id}"
 
-    product_desc = f"Billing Cycle: {plan.billing_cycle}, Duration: {plan.duration_days} days"
-    if discount_obj:
-        product_desc += f" (Discount: -${discount_amount})"
+    if payment_mode == 'payment_sheet':
+        from apps.finance.services.payment_method import get_or_create_user_payment_profile
+        from apps.finance.services.stripe_utils import get_stripe, is_mock_stripe
 
-    from apps.coaches.services.stripe_connect import get_stripe_client
-    try:
-        stripe_client = get_stripe_client()
-        checkout_session = stripe_client.checkout.Session.create(
-            payment_method_types=['card'],
-            mode='payment',
-            line_items=[{
-                'price_data': {
-                    'currency': plan.currency.lower(),
-                    'product_data': {
-                        'name': f"Subscription Plan: {plan.name}",
-                        'description': product_desc
-                    },
-                    'unit_amount': int(final_amount * 100),
-                },
-                'quantity': 1,
-            }],
-            customer_email=user.email,
-            client_reference_id=str(subscription.id),
-            metadata={
-                'subscription_id': str(subscription.id),
-                'user_id': str(user.id),
-                'plan_id': str(plan.id),
-                'transaction_id': transaction_id,
-                'discount_id': str(discount_obj.id) if discount_obj else '',
-                'discount_amount': str(discount_amount),
-                'final_amount': str(final_amount),
-                'type': 'subscription'
-            },
-            success_url=f"{frontend_url}/user/subscriptions/success?session_id={{CHECKOUT_SESSION_ID}}&subscription_id={subscription.id}",
-            cancel_url=f"{frontend_url}/user/subscriptions/cancel?subscription_id={subscription.id}",
-        )
-        transaction_id = checkout_session.id
-        payment_link = checkout_session.url or payment_link
-        subscription.transaction_id = transaction_id
-        subscription.save(update_fields=['transaction_id'])
-    except Exception as e:
-        if getattr(settings, 'STRIPE_SECRET_KEY', '').startswith(('sk_test_mock', 'mock')):
-            transaction_id = f"sub_mock_{uuid.uuid4().hex}"
-            payment_link = f"https://checkout.stripe.com/pay/{transaction_id}"
+        profile = get_or_create_user_payment_profile(user)
+        payment_link = None
+        if is_mock_stripe() or (profile.stripe_customer_id or '').startswith('cus_mock_'):
+            transaction_id = f"pi_mock_sub_{uuid.uuid4().hex[:16]}"
+            client_secret = f"{transaction_id}_secret_{uuid.uuid4().hex[:10]}"
             subscription.transaction_id = transaction_id
             subscription.save(update_fields=['transaction_id'])
         else:
-            raise ValidationError({"stripe_error": str(e)})
+            st = get_stripe()
+            try:
+                pi = st.PaymentIntent.create(
+                    amount=int(final_amount * 100),
+                    currency=plan.currency.lower(),
+                    customer=profile.stripe_customer_id,
+                    automatic_payment_methods={'enabled': True},
+                    description=f"Subscription Plan: {plan.name}",
+                    metadata={
+                        'subscription_id': str(subscription.id),
+                        'user_id': str(user.id),
+                        'plan_id': str(plan.id),
+                        'transaction_id': transaction_id,
+                        'discount_id': str(discount_obj.id) if discount_obj else '',
+                        'discount_amount': str(discount_amount),
+                        'final_amount': str(final_amount),
+                        'type': 'subscription',
+                    },
+                )
+                transaction_id = pi.id
+                client_secret = pi.client_secret
+                subscription.transaction_id = transaction_id
+                subscription.save(update_fields=['transaction_id'])
+            except Exception as e:
+                raise ValidationError({"stripe_error": str(e)})
+    else:
+        product_desc = f"Billing Cycle: {plan.billing_cycle}, Duration: {plan.duration_days} days"
+        if discount_obj:
+            product_desc += f" (Discount: -${discount_amount})"
+
+        from apps.coaches.services.stripe_connect import get_stripe_client
+        try:
+            stripe_client = get_stripe_client()
+            checkout_session = stripe_client.checkout.Session.create(
+                payment_method_types=['card'],
+                mode='payment',
+                line_items=[{
+                    'price_data': {
+                        'currency': plan.currency.lower(),
+                        'product_data': {
+                            'name': f"Subscription Plan: {plan.name}",
+                            'description': product_desc
+                        },
+                        'unit_amount': int(final_amount * 100),
+                    },
+                    'quantity': 1,
+                }],
+                customer_email=user.email,
+                client_reference_id=str(subscription.id),
+                metadata={
+                    'subscription_id': str(subscription.id),
+                    'user_id': str(user.id),
+                    'plan_id': str(plan.id),
+                    'transaction_id': transaction_id,
+                    'discount_id': str(discount_obj.id) if discount_obj else '',
+                    'discount_amount': str(discount_amount),
+                    'final_amount': str(final_amount),
+                    'type': 'subscription'
+                },
+                success_url=f"{frontend_url}/user/subscriptions/success?session_id={{CHECKOUT_SESSION_ID}}&subscription_id={subscription.id}",
+                cancel_url=f"{frontend_url}/user/subscriptions/cancel?subscription_id={subscription.id}",
+            )
+            transaction_id = checkout_session.id
+            payment_link = checkout_session.url or payment_link
+            subscription.transaction_id = transaction_id
+            subscription.save(update_fields=['transaction_id'])
+        except Exception as e:
+            if getattr(settings, 'STRIPE_SECRET_KEY', '').startswith(('sk_test_mock', 'mock')):
+                transaction_id = f"sub_mock_{uuid.uuid4().hex}"
+                payment_link = f"https://checkout.stripe.com/pay/{transaction_id}"
+                subscription.transaction_id = transaction_id
+                subscription.save(update_fields=['transaction_id'])
+            else:
+                raise ValidationError({"stripe_error": str(e)})
 
     return {
         "subscription_id": subscription.id,
@@ -230,8 +278,63 @@ def initiate_subscription_checkout(user, plan_id: str, discount_code: Optional[s
         "transaction_id": transaction_id,
         "payment_status": subscription.status,
         "payment_link": payment_link,
+        "client_secret": client_secret,
         "is_free": False
     }
+
+
+def confirm_subscription_payment(user, subscription_id: Optional[str] = None) -> Subscription:
+    """
+    Verifies a PENDING subscription directly with Stripe (PaymentIntent or Checkout Session)
+    and activates it immediately once Stripe confirms payment succeeded.
+    Useful when in-app PaymentSheet completes before an async webhook arrives.
+    """
+    if subscription_id:
+        subscription = get_object_or_404(Subscription, id=subscription_id, user=user)
+    else:
+        subscription = (
+            Subscription.objects.filter(user=user)
+            .order_by('-created_at')
+            .first()
+        )
+        if not subscription:
+            raise ValidationError({"detail": "No subscription found to confirm."})
+
+    if subscription.status == Subscription.SubscriptionStatus.ACTIVE:
+        from apps.finance.services.entitlements import grant_subscription_entitlements
+        grant_subscription_entitlements(subscription)
+        return subscription
+
+    if subscription.status != Subscription.SubscriptionStatus.PENDING:
+        return subscription
+
+    tx_id = (subscription.transaction_id or '').strip()
+    if not tx_id:
+        return subscription
+
+    from apps.finance.services.stripe_utils import get_stripe, is_mock_stripe
+    from apps.finance.services.webhooks import process_mock_payment_webhook
+
+    paid = False
+    if is_mock_stripe() or tx_id.startswith(('pi_mock_', 'sub_mock_')):
+        paid = True
+    else:
+        st = get_stripe()
+        try:
+            if tx_id.startswith('pi_'):
+                pi = st.PaymentIntent.retrieve(tx_id)
+                paid = getattr(pi, 'status', None) == 'succeeded'
+            elif tx_id.startswith('cs_'):
+                cs = st.checkout.Session.retrieve(tx_id)
+                paid = getattr(cs, 'payment_status', None) == 'paid'
+        except Exception as e:
+            raise ValidationError({"stripe_error": f"Unable to verify subscription payment: {str(e)}"})
+
+    if paid:
+        process_mock_payment_webhook(transaction_id=tx_id, status='SUCCEEDED')
+        subscription.refresh_from_db()
+
+    return subscription
 
 def cancel_active_subscription(user, subscription_id: Optional[str] = None) -> Subscription:
     """

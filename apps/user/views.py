@@ -87,25 +87,29 @@ class HomeAPIView(GenericAPIView):
         except (UserProfile.DoesNotExist, AttributeError):
             full_name = None
 
-        # 1. First check today's configured daily wisdom quote
-        today_wisdom = get_daily_wisdom_for_date()
+        from apps.finance.services.entitlements import has_daily_wisdom_entitlement
+        wisdom_allowed = has_daily_wisdom_entitlement(user)
         daily_wisdom_text = None
-        if today_wisdom and today_wisdom.quote:
-            daily_wisdom_text = today_wisdom.quote
-        else:
-            # 2. Fall back to most recent configured DailyWisdomQuote
-            latest_quote = DailyWisdomQuote.objects.order_by('-date').first()
-            if latest_quote and latest_quote.quote:
-                daily_wisdom_text = latest_quote.quote
+        if wisdom_allowed:
+            # 1. First check today's configured daily wisdom quote
+            today_wisdom = get_daily_wisdom_for_date()
+            if today_wisdom and today_wisdom.quote:
+                daily_wisdom_text = today_wisdom.quote
             else:
-                # 3. Fall back to legacy DailyWisdom model if present
-                legacy_wisdom = DailyWisdom.objects.filter(is_active=True).first()
-                daily_wisdom_text = legacy_wisdom.content if legacy_wisdom else None
+                # 2. Fall back to most recent configured DailyWisdomQuote
+                latest_quote = DailyWisdomQuote.objects.order_by('-date').first()
+                if latest_quote and latest_quote.quote:
+                    daily_wisdom_text = latest_quote.quote
+                else:
+                    # 3. Fall back to legacy DailyWisdom model if present
+                    legacy_wisdom = DailyWisdom.objects.filter(is_active=True).first()
+                    daily_wisdom_text = legacy_wisdom.content if legacy_wisdom else None
 
         return Response({
             "full_name": full_name,
             "start_time": running_timer.started_at if running_timer else None,
-            "daily_wisdom": daily_wisdom_text
+            "daily_wisdom": daily_wisdom_text,
+            "daily_wisdom_locked": not wisdom_allowed,
         }, status=status.HTTP_200_OK)
 
 class ResetTimerView(GenericAPIView):
@@ -181,6 +185,8 @@ class JournalListCreateView(ListCreateAPIView):
             return Journal.objects.none()
     
     def perform_create(self, serializer):
+        from apps.finance.services.entitlements import check_journal_entry_entitlement
+        check_journal_entry_entitlement(self.request.user)
         profile, _ = UserProfile.objects.get_or_create(user=self.request.user)
         serializer.save(user_profile=profile)
 

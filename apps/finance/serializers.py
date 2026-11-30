@@ -112,6 +112,7 @@ class PlanSerializer(serializers.ModelSerializer):
     product_ids = serializers.JSONField(required=False, default=dict)
     discounted_price = serializers.SerializerMethodField()
     discount_amount = serializers.SerializerMethodField()
+    discount_name = serializers.SerializerMethodField()
 
     class Meta:
         model = Plan
@@ -127,27 +128,46 @@ class PlanSerializer(serializers.ModelSerializer):
             'billing_cycle',
             'discounted_price',
             'discount_amount',
+            'discount_name',
         ]
-        read_only_fields = ['id', 'discounted_price', 'discount_amount']
+        read_only_fields = ['id', 'discounted_price', 'discount_amount', 'discount_name']
 
-    def get_discounted_price(self, obj):
+    def _get_eligible_discount(self, obj):
+        cache_attr = '_eligible_discount_cache'
+        cache = getattr(self, cache_attr, None)
+        if cache is None:
+            cache = {}
+            setattr(self, cache_attr, cache)
+        if obj.id in cache:
+            return cache[obj.id]
+
         request = self.context.get('request')
+        result = None
         if request and hasattr(request, 'user') and request.user.is_authenticated:
             from apps.finance.services.discount_service import find_eligible_discount
-            eligible = find_eligible_discount(user=request.user, plan=obj)
-            if eligible:
-                _, _, final_amount = eligible
-                return str(final_amount)
+            result = find_eligible_discount(user=request.user, plan=obj)
+        cache[obj.id] = result
+        return result
+
+    def get_discounted_price(self, obj):
+        eligible = self._get_eligible_discount(obj)
+        if eligible:
+            _, _, final_amount = eligible
+            return str(final_amount)
         return None
 
     def get_discount_amount(self, obj):
-        request = self.context.get('request')
-        if request and hasattr(request, 'user') and request.user.is_authenticated:
-            from apps.finance.services.discount_service import find_eligible_discount
-            eligible = find_eligible_discount(user=request.user, plan=obj)
-            if eligible:
-                _, discount_amount, _ = eligible
-                return str(discount_amount)
+        eligible = self._get_eligible_discount(obj)
+        if eligible:
+            _, discount_amount, _ = eligible
+            return str(discount_amount)
+        return None
+
+    def get_discount_name(self, obj):
+        eligible = self._get_eligible_discount(obj)
+        if eligible:
+            discount_obj, _, _ = eligible
+            return discount_obj.name
         return None
 
     def to_internal_value(self, data):
@@ -246,6 +266,15 @@ class SubscriptionSerializer(serializers.ModelSerializer):
 class SubscribeCheckoutSerializer(serializers.Serializer):
     plan_id = serializers.UUIDField(required=True)
     discount_code = serializers.CharField(required=False, allow_blank=True, allow_null=True, default=None)
+    payment_mode = serializers.ChoiceField(
+        choices=['checkout_session', 'payment_sheet'],
+        required=False,
+        default='checkout_session',
+    )
+
+
+class SubscriptionConfirmSerializer(serializers.Serializer):
+    subscription_id = serializers.UUIDField(required=False, allow_null=True, default=None)
 
 
 class DiscountCheckSerializer(serializers.Serializer):

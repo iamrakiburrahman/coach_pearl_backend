@@ -9,6 +9,7 @@ from .serializers import (
     PlanSerializer, 
     SubscriptionSerializer, 
     SubscribeCheckoutSerializer,
+    SubscriptionConfirmSerializer,
     DiscountCheckSerializer
 )
 from .services.plan_management import list_plans_by_type
@@ -17,6 +18,7 @@ from .services.subscription_service import (
     list_active_plans_for_user,
     get_current_active_subscription,
     initiate_subscription_checkout,
+    confirm_subscription_payment,
     cancel_active_subscription
 )
 from .services.webhooks import process_mock_payment_webhook, process_stripe_webhook
@@ -70,8 +72,36 @@ class SubscribeCheckoutView(generics.GenericAPIView):
 
         plan_id = serializer.validated_data['plan_id']
         discount_code = serializer.validated_data.get('discount_code')
-        checkout_data = initiate_subscription_checkout(user=request.user, plan_id=plan_id, discount_code=discount_code)
+        payment_mode = serializer.validated_data.get('payment_mode', 'checkout_session')
+        checkout_data = initiate_subscription_checkout(
+            user=request.user,
+            plan_id=plan_id,
+            discount_code=discount_code,
+            payment_mode=payment_mode,
+        )
         return Response(checkout_data, status=status.HTTP_201_CREATED)
+
+
+class ConfirmSubscriptionPaymentView(generics.GenericAPIView):
+    """
+    POST /api/v1/finance/subscriptions/confirm/
+    Verify and activate a PENDING subscription after Stripe PaymentSheet or Checkout completion.
+    Payload:
+    - subscription_id: (optional) UUID of subscription
+    """
+    permission_classes = [permissions.IsAuthenticated]
+    serializer_class = SubscriptionConfirmSerializer
+
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        subscription_id = serializer.validated_data.get('subscription_id')
+        subscription = confirm_subscription_payment(
+            user=request.user,
+            subscription_id=str(subscription_id) if subscription_id else None,
+        )
+        return Response(SubscriptionSerializer(subscription, context={'request': request}).data, status=status.HTTP_200_OK)
 
 
 class DiscountCheckView(generics.GenericAPIView):

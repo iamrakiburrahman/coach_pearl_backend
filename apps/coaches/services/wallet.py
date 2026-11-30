@@ -186,6 +186,9 @@ def create_payout_request(coach_profile: CoachProfile, amount: Decimal) -> Payou
     if amount <= Decimal('0.00'):
         raise serializers.ValidationError({"amount": "Payout amount must be greater than zero."})
 
+    from apps.finance.services.entitlements import check_earnings_payout_entitlement
+    check_earnings_payout_entitlement(coach_profile.user)
+
     # Check coach stripe account
     stripe_account = getattr(coach_profile, 'stripe_account', None)
     if not stripe_account or not stripe_account.payouts_enabled:

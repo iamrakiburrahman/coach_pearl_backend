@@ -145,21 +145,26 @@ def process_mock_payment_webhook(transaction_id: str, status: str):
 
             start_dt = timezone.now()
             subscription.status = Subscription.SubscriptionStatus.ACTIVE
-            subscription.starts_at = start_dt
-            subscription.ends_at = start_dt + datetime.timedelta(days=subscription.plan.duration_days)
+            subscription.starts_at = subscription.starts_at or start_dt
+            subscription.ends_at = subscription.ends_at or (start_dt + datetime.timedelta(days=subscription.plan.duration_days))
             subscription.save(update_fields=['status', 'starts_at', 'ends_at'])
+
+            from apps.finance.services.entitlements import grant_subscription_entitlements
+            grant_subscription_entitlements(subscription)
 
             if subscription.discount:
                 try:
+                    from apps.finance.models import DiscountUsage
                     from apps.finance.services.discount_service import record_discount_usage
-                    record_discount_usage(
-                        discount=subscription.discount,
-                        user=subscription.user,
-                        subscription=subscription,
-                        original_amount=subscription.plan.price,
-                        discount_amount=subscription.discount_amount,
-                        final_amount=subscription.final_amount if subscription.final_amount is not None else (subscription.plan.price - subscription.discount_amount)
-                    )
+                    if not DiscountUsage.objects.filter(subscription=subscription).exists():
+                        record_discount_usage(
+                            discount=subscription.discount,
+                            user=subscription.user,
+                            subscription=subscription,
+                            original_amount=subscription.plan.price,
+                            discount_amount=subscription.discount_amount,
+                            final_amount=subscription.final_amount if subscription.final_amount is not None else (subscription.plan.price - subscription.discount_amount)
+                        )
                 except Exception:
                     pass
 

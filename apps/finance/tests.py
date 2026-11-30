@@ -1025,3 +1025,183 @@ class DashboardDiscountAdminAPITests(APITestCase):
         res = self.client.get(self.list_create_url)
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
 
+
+class SubscriptionEntitlementsAndInAppCheckoutAPITest(APITestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            email="ent_admin@example.com",
+            password="password123",
+            role="admin",
+            is_staff=True,
+        )
+        self.user = User.objects.create_user(
+            email="ent_user@example.com",
+            password="password123",
+            role="user",
+        )
+        self.coach_user = User.objects.create_user(
+            email="ent_coach@example.com",
+            password="password123",
+            role="coach",
+        )
+        self.coach_profile = CoachProfile.objects.create(
+            user=self.coach_user,
+            name="Entitlement Coach",
+            verified=True,
+            status=CoachProfile.CoachStatus.APPROVED,
+        )
+        self.user_plan = Plan.objects.create(
+            name="Essential",
+            price=Decimal('14.99'),
+            currency='USD',
+            type=Plan.PlanType.USER,
+            duration_days=30,
+            billing_cycle=Plan.BillingCycle.MONTHLY,
+            features=[
+                {"feature_key": "daily_wisdom", "feature_name": "Daily Wisdom", "uses_limit": None, "is_active": True},
+                {"feature_key": "journal_entries", "feature_name": "Journal Entries", "uses_limit": 1, "is_active": True},
+                {"feature_key": "group_joining", "feature_name": "Group Joining", "uses_limit": 1, "is_active": True},
+            ],
+        )
+        self.coach_plan = Plan.objects.create(
+            name="Coach Essential",
+            price=Decimal('19.99'),
+            currency='USD',
+            type=Plan.PlanType.COACH,
+            duration_days=30,
+            billing_cycle=Plan.BillingCycle.MONTHLY,
+            features=[
+                {"feature_key": "cold_start_messages", "feature_name": "Cold Start Messages", "uses_limit": 8, "is_active": True},
+                {"feature_key": "earnings_payouts", "feature_name": "Earning's Payouts", "uses_limit": 1, "is_active": True},
+            ],
+        )
+
+    def test_in_app_payment_sheet_checkout_confirm_and_coach_credit_grant(self):
+        from apps.coaches.models import CoachColdMessageCredit, CoachWallet
+        from apps.coaches.services.wallet import create_payout_request
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        # Coach without active subscription cannot request payout while COACH plans exist
+        CoachStripeAccount.objects.create(
+            coach=self.coach_profile,
+            stripe_account_id='acct_ent_1',
+            payouts_enabled=True,
+            details_submitted=True,
+        )
+        CoachWallet.objects.create(coach=self.coach_profile, withdrawable_balance=Decimal('100.00'))
+        with self.assertRaises(DRFValidationError):
+            create_payout_request(self.coach_profile, Decimal('20.00'))
+
+        # Admin assigns a 50% user-specific discount to this coach
+        Discount.objects.create(
+            name="Coach Welcome 50%",
+            discount_type=Discount.DiscountType.PERCENTAGE,
+            discount_value=Decimal('50.00'),
+            created_by=self.admin,
+            is_active=True,
+        ).assigned_users.add(self.coach_user)
+
+        self.client.force_authenticate(user=self.coach_user)
+        plans_res = self.client.get(reverse('finance-plans-list'))
+        self.assertEqual(plans_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(plans_res.data[0]['discounted_price'], '9.99')
+        self.assertEqual(plans_res.data[0]['discount_name'], 'Coach Welcome 50%')
+
+        checkout_res = self.client.post(reverse('subscription-checkout'), {
+            'plan_id': str(self.coach_plan.id),
+            'payment_mode': 'payment_sheet',
+        })
+        self.assertEqual(checkout_res.status_code, status.HTTP_201_CREATED)
+        self.assertIsNotNone(checkout_res.data['client_secret'])
+        self.assertIsNone(checkout_res.data['payment_link'])
+        self.assertEqual(Decimal(str(checkout_res.data['final_amount'])), Decimal('9.99'))
+
+        # Confirm activates subscription and grants 8 cold start credits idempotently
+        confirm_res = self.client.post(reverse('subscription-confirm'), {
+            'subscription_id': str(checkout_res.data['subscription_id']),
+        })
+        self.assertEqual(confirm_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(confirm_res.data['status'], Subscription.SubscriptionStatus.ACTIVE)
+
+        wallet_credit = CoachColdMessageCredit.objects.get(coach=self.coach_profile)
+        self.assertEqual(wallet_credit.balance, 8)
+
+        # Second confirm is idempotent (still 8 credits)
+        self.client.post(reverse('subscription-confirm'), {
+            'subscription_id': str(checkout_res.data['subscription_id']),
+        })
+        wallet_credit.refresh_from_db()
+        self.assertEqual(wallet_credit.balance, 8)
+
+        # Payout limit = 1 per cycle -> 1st succeeds, 2nd blocked
+        payout1 = create_payout_request(self.coach_profile, Decimal('10.00'))
+        self.assertIsNotNone(payout1.id)
+        with self.assertRaises(DRFValidationError):
+            create_payout_request(self.coach_profile, Decimal('10.00'))
+
+    def test_user_plan_conditions_enforced_for_wisdom_journal_and_groups(self):
+        from apps.groups.models import Group, PrivacyLevel
+        from apps.main.models import DailyWisdom
+
+        DailyWisdom.objects.create(user=self.admin, content="Stay consistent!", is_active=True)
+        owner = self.coach_user
+        g1 = Group.objects.create(name="Public Group 1", owner=owner, privacy=PrivacyLevel.PUBLIC)
+        g2 = Group.objects.create(name="Public Group 2", owner=owner, privacy=PrivacyLevel.PUBLIC)
+
+        self.client.force_authenticate(user=self.user)
+
+        # Without active subscription, daily_wisdom is locked, journal & group join fail
+        home_locked = self.client.get(reverse('home'))
+        self.assertEqual(home_locked.status_code, status.HTTP_200_OK)
+        self.assertIsNone(home_locked.data['daily_wisdom'])
+        self.assertTrue(home_locked.data['daily_wisdom_locked'])
+
+        journal_blocked = self.client.post(reverse('journals'), {
+            'content': 'Blocked without plan',
+        })
+        self.assertEqual(journal_blocked.status_code, status.HTTP_400_BAD_REQUEST)
+
+        join_blocked = self.client.post(reverse('group-join', kwargs={'pk': g1.id}))
+        self.assertEqual(join_blocked.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Assign 100% free discount and activate plan instantly
+        Discount.objects.create(
+            name="100% Free Gift",
+            code="FREEUSER",
+            discount_type=Discount.DiscountType.FREE,
+            created_by=self.admin,
+            is_active=True,
+        ).assigned_users.add(self.user)
+
+        free_res = self.client.post(reverse('subscription-checkout'), {
+            'plan_id': str(self.user_plan.id),
+            'discount_code': 'FREEUSER',
+            'payment_mode': 'payment_sheet',
+        })
+        self.assertEqual(free_res.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(free_res.data['is_free'])
+        self.assertEqual(free_res.data['payment_status'], 'ACTIVE')
+
+        # Daily wisdom unlocked!
+        home_ok = self.client.get(reverse('home'))
+        self.assertEqual(home_ok.status_code, status.HTTP_200_OK)
+        self.assertEqual(home_ok.data['daily_wisdom'], "Stay consistent!")
+        self.assertFalse(home_ok.data['daily_wisdom_locked'])
+
+        # Journal limit = 1 -> 1st succeeds, 2nd blocked
+        j1 = self.client.post(reverse('journals'), {
+            'content': 'Allowed',
+        })
+        self.assertEqual(j1.status_code, status.HTTP_201_CREATED)
+        j2 = self.client.post(reverse('journals'), {
+            'content': 'Over limit',
+        })
+        self.assertEqual(j2.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Group join limit = 1 -> g1 succeeds, g2 blocked
+        jg1 = self.client.post(reverse('group-join', kwargs={'pk': g1.id}))
+        self.assertEqual(jg1.status_code, status.HTTP_201_CREATED)
+        jg2 = self.client.post(reverse('group-join', kwargs={'pk': g2.id}))
+        self.assertEqual(jg2.status_code, status.HTTP_400_BAD_REQUEST)
+
+
