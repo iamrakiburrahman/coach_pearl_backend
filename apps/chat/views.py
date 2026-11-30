@@ -22,11 +22,13 @@ from apps.user.paginations import DefaultPagination
 from apps.accounts.serializers import SimpleUserSerializer
 from .services.chat import (
     get_conversations_for_user,
+    get_conversation_detail,
     get_conversation_messages,
     get_direct_conversation_between,
     send_message_by_recipient_id,
     create_message,
-    mark_conversation_as_seen
+    mark_conversation_as_seen,
+    toggle_conversation_free_messaging,
 )
 from .services.call import get_call_history
 from .services.presence import get_online_friends, get_online_friend_ids
@@ -36,6 +38,11 @@ User = get_user_model()
 
 class MessageContentSerializer(serializers.Serializer):
     message = serializers.CharField(required=True, allow_blank=False)
+
+
+class ToggleFreeMessagingSerializer(serializers.Serializer):
+    is_free = serializers.BooleanField(required=False, allow_null=True, default=None)
+    recipient_id = serializers.UUIDField(required=False, allow_null=True, default=None)
 
 
 class ConversationListView(GenericAPIView):
@@ -118,6 +125,51 @@ class MessageListView(GenericAPIView):
 
         response_serializer = ConversationMessageSerializer(msg, context={'request': request})
         return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+
+
+class ConversationDetailView(GenericAPIView):
+    """
+    GET /api/v1/chat/conversations/<uuid:conversation_id>/
+    Retrieve metadata for a single conversation (including is_free_for_seeker).
+    """
+    permission_classes = [IsAuthenticated]
+    serializer_class = ConversationSerializer
+
+    def get(self, request, conversation_id, *args, **kwargs):
+        try:
+            conversation = get_conversation_detail(request.user, conversation_id)
+        except PermissionDenied as e:
+            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN)
+        serializer = self.get_serializer(conversation, context={'request': request})
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class ToggleConversationFreeView(GenericAPIView):
+    """
+    POST /api/v1/chat/conversations/<uuid:conversation_id>/toggle-free/
+    POST /api/v1/chat/conversations/toggle-free/
+    Allows a coach to toggle free replies for the seeker in this thread.
+    """
+    permission_classes = [IsAuthenticated]
+    serializer_class = ToggleFreeMessagingSerializer
+
+    def post(self, request, conversation_id=None, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            conversation = toggle_conversation_free_messaging(
+                request.user,
+                conversation_id=conversation_id,
+                recipient_id=serializer.validated_data.get('recipient_id'),
+                is_free=serializer.validated_data.get('is_free'),
+            )
+        except PermissionDenied as e:
+            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN)
+        except ValueError as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        out = ConversationSerializer(conversation, context={'request': request})
+        return Response(out.data, status=status.HTTP_200_OK)
 
 
 class MarkAsSeenView(APIView):

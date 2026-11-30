@@ -176,6 +176,15 @@ class UpdateProfileView(GenericAPIView):
 
     def patch(self, request):
         user = request.user
+        requested_email = request.data.get('email') if isinstance(request.data, dict) else None
+        if requested_email is not None and str(requested_email).strip().lower() != (user.email or '').strip().lower():
+            return Response(
+                {
+                    "email": ["Email address cannot be changed."],
+                    "detail": "Email address cannot be changed.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         serializer = self.get_serializer(user, data=request.data, partial=True)
         if serializer.is_valid():
             serializer.save()

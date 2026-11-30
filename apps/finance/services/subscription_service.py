@@ -124,6 +124,17 @@ def initiate_subscription_checkout(
         grant_subscription_entitlements(subscription)
 
         try:
+            from apps.main.services.notification_service import create_user_notification
+            create_user_notification(
+                user,
+                title=f"Subscription Active: {plan.name}",
+                body=f"Your {plan.name} plan is now active until {end_dt.strftime('%d %b %Y')}.",
+                notif_type="PAYMENT",
+            )
+        except Exception:
+            pass
+
+        try:
             from apps.dashboard.services.admin_notification_service import create_admin_notification
             from apps.main.models import AdminNotification
             discount_name = discount_obj.name if discount_obj else "Free Promotion"
@@ -630,6 +641,17 @@ def verify_iap_subscription_purchase(
 
         from apps.finance.services.entitlements import grant_subscription_entitlements
         grant_subscription_entitlements(subscription)
+
+    try:
+        from apps.main.services.notification_service import create_user_notification
+        create_user_notification(
+            user,
+            title=f"Subscription Active: {plan.name}",
+            body=f"Your {plan.name} plan is now active until {end_dt.strftime('%d %b %Y')}.",
+            notif_type="PAYMENT",
+        )
+    except Exception:
+        pass
 
     try:
         from apps.dashboard.services.admin_notification_service import create_admin_notification

@@ -462,6 +462,16 @@ def fulfill_coach_credit_purchase(purchase_or_pi_id: str) -> Dict[str, Any]:
             transaction_type=ColdMessageCreditTransaction.TransactionType.MANUAL_PURCHASE,
             description=f"Purchased {purchase.credits} cold message credits ({purchase.pack_id})",
         )
+        try:
+            from apps.main.services.notification_service import create_user_notification
+            create_user_notification(
+                purchase.coach.user,
+                title="Credits Purchased",
+                body=f"Added {purchase.credits} cold-message credits (${purchase.amount} {purchase.currency}). New balance: {wallet.balance}.",
+                notif_type="PAYMENT",
+            )
+        except Exception:
+            pass
         return {
             "purchase_id": str(purchase.id),
             "status": purchase.status,

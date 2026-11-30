@@ -616,5 +616,28 @@ sequenceDiagram
 
 ---
 
+## Coach "Free" Messaging Toggle
+
+### `GET /api/v1/chat/conversations/<uuid:conversation_id>/`
+Retrieves metadata for a single conversation (`ConversationSerializer`), including `is_free_for_seeker` and `free_toggled_at`.
+
+### `POST /api/v1/chat/conversations/<uuid:conversation_id>/toggle-free/`
+*(Also `POST /api/v1/chat/conversations/toggle-free/` with `{"recipient_id": "..."}`)*
+
+#### Description
+Allows a **Coach** to activate or deactivate free replies for the Help Seeker in a conversation (for rescheduling, cancellations, etc.). When `is_free_for_seeker` is `true`, seeker replies skip `TextAuthorization` & pay-per-text charges and a `conversation_free_toggled` WebSocket event updates both clients in real time.
+
+#### Request Body (all optional on `/<conversation_id>/toggle-free/`)
+```json
+{
+  "is_free": true
+}
+```
+
+#### Response (`200 OK`)
+Returns the updated `ConversationSerializer` payload with `"is_free_for_seeker": true|false`.
+
+---
+
 ## Related Tests
 * [apps/chat/tests.py](file:///home/mahmud/Projects/coach_pearl/apps/chat/tests.py)

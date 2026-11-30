@@ -152,10 +152,82 @@ def create_message(sender, conversation, message_text):
 
         if recipient:
             from apps.finance.services.pay_per_text import record_text_message_usage
-            record_text_message_usage(sender=sender, recipient=recipient, message_obj=msg)
+            record_text_message_usage(
+                sender=sender,
+                recipient=recipient,
+                message_obj=msg,
+                conversation=conversation,
+            )
 
     broadcast_message(msg)
     return msg
+
+
+def get_conversation_detail(user, conversation_id):
+    """Retrieve a conversation if the user is a non-blocked participant."""
+    conversation = get_object_or_404(Conversation, id=conversation_id)
+    if not ConversationParticipant.objects.filter(conversation=conversation, user=user).exists():
+        raise PermissionDenied("You do not have access to this conversation.")
+
+    from apps.friends.services.friends import get_blocked_user_ids
+    blocked_ids = get_blocked_user_ids(user)
+    if blocked_ids and conversation.participants.filter(user_id__in=blocked_ids).exists():
+        raise PermissionDenied("You do not have access to this conversation.")
+
+    return conversation
+
+
+def broadcast_conversation_free_status(conversation):
+    """Broadcasts live conversation free-messaging toggle changes via WebSocket."""
+    channel_layer = get_channel_layer()
+    if not channel_layer:
+        return
+    participants = list(ConversationParticipant.objects.filter(
+        conversation=conversation
+    ).values_list('user_id', flat=True))
+    payload = {
+        "event": "conversation_free_toggled",
+        "conversation_id": str(conversation.id),
+        "is_free_for_seeker": bool(conversation.is_free_for_seeker),
+    }
+    for participant_id in participants:
+        async_to_sync(channel_layer.group_send)(
+            f"user_group_{participant_id}",
+            {
+                "type": "general.event",
+                "data": payload,
+            }
+        )
+
+
+def toggle_conversation_free_messaging(
+    coach_user,
+    *,
+    conversation_id=None,
+    recipient_id=None,
+    is_free=None,
+):
+    """Allows a coach to activate or deactivate free seeker replies in a direct thread."""
+    from django.utils import timezone
+
+    if getattr(coach_user, 'role', '') != 'coach' and not hasattr(coach_user, 'coach_profile'):
+        raise PermissionDenied("Only coaches can toggle free messaging.")
+
+    if conversation_id:
+        conversation = get_conversation_detail(coach_user, conversation_id)
+    elif recipient_id:
+        recipient = get_object_or_404(User, id=recipient_id)
+        conversation = get_or_create_direct_conversation(coach_user, recipient)
+    else:
+        raise ValueError("Either conversation_id or recipient_id is required.")
+
+    new_value = (not conversation.is_free_for_seeker) if is_free is None else bool(is_free)
+    conversation.is_free_for_seeker = new_value
+    conversation.free_toggled_at = timezone.now()
+    conversation.save(update_fields=['is_free_for_seeker', 'free_toggled_at'])
+
+    broadcast_conversation_free_status(conversation)
+    return conversation
 
 
 def send_message_by_recipient_id(sender, recipient_id, message_text):

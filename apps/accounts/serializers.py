@@ -85,6 +85,7 @@ class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ['id', 'email', 'profile_data', 'profile_stats']
+        read_only_fields = ['id', 'email']
 
     def _build_absolute_avatar_url(self, avatar):
         return _build_absolute_avatar_url(avatar, self.context)

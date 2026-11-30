@@ -91,13 +91,19 @@ def get_or_create_daily_text_authorization(
     return text_auth
 
 
-def record_text_message_usage(sender, recipient, message_obj) -> Optional[TextMessageUsage]:
+def record_text_message_usage(sender, recipient, message_obj, conversation=None) -> Optional[TextMessageUsage]:
     """
     Validates and logs pay-per-text usage if sender is a user and recipient is a coach.
     Free incoming: Coach replies are free. User-to-user is free.
+    Also free whenever the coach has activated the Free toggle for this conversation.
     """
     # If sender is coach, free
     if getattr(sender, 'role', '') == 'coach' or hasattr(sender, 'coach_profile'):
+        return None
+
+    # If coach enabled Free messaging mode on this conversation, skip charging
+    conv = conversation or getattr(message_obj, 'conversation', None)
+    if conv is not None and getattr(conv, 'is_free_for_seeker', False):
         return None
 
     # Check if recipient is a coach

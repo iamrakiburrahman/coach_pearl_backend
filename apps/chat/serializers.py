@@ -12,10 +12,18 @@ class SimpleParticipantSerializer(serializers.ModelSerializer):
     id = serializers.CharField(read_only=True)
     full_name = serializers.SerializerMethodField()
     avatar = serializers.SerializerMethodField()
+    per_text_rate = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ['id', 'email', 'role', 'full_name', 'avatar']
+        fields = ['id', 'email', 'role', 'full_name', 'avatar', 'per_text_rate']
+
+    def get_per_text_rate(self, obj):
+        if obj.role == 'coach':
+            coach_profile = getattr(obj, 'coach_profile', None)
+            if coach_profile and coach_profile.per_text_rate is not None:
+                return str(coach_profile.per_text_rate)
+        return None
 
     def get_full_name(self, obj):
         if obj.role == 'coach':
@@ -58,7 +66,17 @@ class ConversationSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Conversation
-        fields = ['id', 'type', 'created_by', 'created_at', 'participants', 'last_message', 'unread_count']
+        fields = [
+            'id',
+            'type',
+            'created_by',
+            'is_free_for_seeker',
+            'free_toggled_at',
+            'created_at',
+            'participants',
+            'last_message',
+            'unread_count',
+        ]
 
     def get_participants(self, obj):
         participants = obj.participants.select_related('user', 'user__profile', 'user__coach_profile').all()

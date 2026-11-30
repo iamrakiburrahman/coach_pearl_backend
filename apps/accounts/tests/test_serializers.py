@@ -179,3 +179,28 @@ class UserSerializerTests(TestCase):
         response = client.get('/api/v1/accounts/profile/')
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.data['profile_data']['avatar'])
+
+    def test_user_and_coach_cannot_change_email(self):
+        client = APIClient()
+
+        # User cannot change email
+        client.force_authenticate(user=self.regular_user)
+        user_resp = client.patch(
+            '/api/v1/accounts/profile/update/',
+            {'email': 'new_user_email@example.com'},
+            format='json',
+        )
+        self.assertEqual(user_resp.status_code, 400)
+        self.regular_user.refresh_from_db()
+        self.assertNotEqual(self.regular_user.email, 'new_user_email@example.com')
+
+        # Coach cannot change email
+        client.force_authenticate(user=self.coach_user)
+        coach_resp = client.patch(
+            '/api/v1/accounts/profile/update/',
+            {'email': 'new_coach_email@example.com'},
+            format='json',
+        )
+        self.assertEqual(coach_resp.status_code, 400)
+        self.coach_user.refresh_from_db()
+        self.assertNotEqual(self.coach_user.email, 'new_coach_email@example.com')

@@ -1068,3 +1068,67 @@ class CoachPaidClientMessagingTests(APITestCase):
             "message": "Replying as user",
         })
         self.assertEqual(user_send_resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_coach_can_toggle_free_messaging_and_restore_paid_counter(self):
+        from decimal import Decimal
+        from apps.finance.models import TextMessageUsage
+
+        # Ensure coach has non-zero per_text_rate
+        self.coach_profile.per_text_rate = Decimal("2.50")
+        self.coach_profile.save(update_fields=["per_text_rate"])
+
+        # Seeker cannot toggle free mode directly (even before a thread exists)
+        self.client.force_authenticate(user=self.caller_client)
+        forbidden_res = self.client.post(
+            reverse('conversation-toggle-free-by-recipient'),
+            {"recipient_id": str(self.coach_user.id)},
+            format='json',
+        )
+        self.assertEqual(forbidden_res.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Coach activates Free mode for a paid client thread
+        self.client.force_authenticate(user=self.coach_user)
+        on_res = self.client.post(
+            reverse('conversation-toggle-free-by-recipient'),
+            {"recipient_id": str(self.caller_client.id)},
+            format='json',
+        )
+        self.assertEqual(on_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(on_res.data['is_free_for_seeker'])
+        conv_id = on_res.data['id']
+
+        # GET conversation detail works and exposes is_free_for_seeker
+        detail_res = self.client.get(
+            reverse('conversation-detail', kwargs={'conversation_id': conv_id})
+        )
+        self.assertEqual(detail_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(detail_res.data['is_free_for_seeker'])
+
+        # Seeker replies for free without TextAuthorization
+        self.client.force_authenticate(user=self.caller_client)
+        free_msg_res = self.client.post(
+            reverse('message-list', kwargs={'conversation_id': conv_id}),
+            {"message": "Yes, tomorrow at 4pm works for rescheduling!"},
+            format='json',
+        )
+        self.assertEqual(free_msg_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(TextMessageUsage.objects.filter(coach=self.coach_profile).count(), 0)
+
+        # Coach clicks Free a second time -> deactivates free mode
+        self.client.force_authenticate(user=self.coach_user)
+        off_res = self.client.post(
+            reverse('conversation-toggle-free', kwargs={'conversation_id': conv_id}),
+            {},
+            format='json',
+        )
+        self.assertEqual(off_res.status_code, status.HTTP_200_OK)
+        self.assertFalse(off_res.data['is_free_for_seeker'])
+
+        # Seeker is back on paid counter -> blocked without text authorization
+        self.client.force_authenticate(user=self.caller_client)
+        paid_msg_res = self.client.post(
+            reverse('message-list', kwargs={'conversation_id': conv_id}),
+            {"message": "This message requires payment again"},
+            format='json',
+        )
+        self.assertEqual(paid_msg_res.status_code, status.HTTP_400_BAD_REQUEST)

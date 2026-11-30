@@ -94,3 +94,21 @@ def delete_user_notifications_bulk(user, notification_ids: List[str]) -> int:
     qs = Notification.objects.filter(user=user, id__in=notification_ids)
     count, _ = qs.delete()
     return count
+
+
+def create_user_notification(
+    user,
+    *,
+    title: str,
+    body: str,
+    notif_type: str = 'SYSTEM',
+) -> Optional[Notification]:
+    """Creates an in-app notification for a user or coach."""
+    if not user:
+        return None
+    return Notification.objects.create(
+        user=user,
+        title=title[:255],
+        body=body,
+        type=notif_type[:50],
+    )

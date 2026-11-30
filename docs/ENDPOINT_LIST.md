@@ -169,6 +169,9 @@ This index lists available API endpoints and links to the per-app reference page
 
 - [GET  /api/v1/chat/conversations/](endpoints/chat.md) — List conversations for the authenticated user (authenticated, paginated)
 - [GET  /api/v1/chat/conversations/credit-check/<uuid:recipient_id>/](endpoints/chat.md) — Check whether messaging a recipient requires a coach cold-message credit or is free via paid service (authenticated)
+- [GET  /api/v1/chat/conversations/<uuid:conversation_id>/](endpoints/chat.md) — Retrieve metadata for a single conversation including `is_free_for_seeker` (authenticated, participant only)
+- [POST /api/v1/chat/conversations/toggle-free/](endpoints/chat.md) — Toggle free seeker replies for a direct thread by `recipient_id` (authenticated coach only)
+- [POST /api/v1/chat/conversations/<uuid:conversation_id>/toggle-free/](endpoints/chat.md) — Toggle free seeker replies for an existing conversation (authenticated coach only)
 - [POST /api/v1/chat/conversations/](endpoints/chat.md) — Send a message to another user / initiate direct conversation (authenticated)
 - [GET  /api/v1/chat/conversations/<uuid:conversation_id>/messages/](endpoints/chat.md) — List messages in a conversation (authenticated, paginated)
 - [POST /api/v1/chat/conversations/<uuid:conversation_id>/messages/](endpoints/chat.md) — Send a message inside an existing conversation (authenticated)
