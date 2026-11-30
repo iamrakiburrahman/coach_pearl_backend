@@ -10,6 +10,7 @@ from .serializers import (
     SubscriptionSerializer, 
     SubscribeCheckoutSerializer,
     SubscriptionConfirmSerializer,
+    VerifyIAPSubscriptionSerializer,
     DiscountCheckSerializer
 )
 from .services.plan_management import list_plans_by_type
@@ -19,6 +20,7 @@ from .services.subscription_service import (
     get_current_active_subscription,
     initiate_subscription_checkout,
     confirm_subscription_payment,
+    verify_iap_subscription_purchase,
     cancel_active_subscription
 )
 from .services.webhooks import process_mock_payment_webhook, process_stripe_webhook
@@ -100,6 +102,31 @@ class ConfirmSubscriptionPaymentView(generics.GenericAPIView):
         subscription = confirm_subscription_payment(
             user=request.user,
             subscription_id=str(subscription_id) if subscription_id else None,
+        )
+        return Response(SubscriptionSerializer(subscription, context={'request': request}).data, status=status.HTTP_200_OK)
+
+
+class VerifyIAPSubscriptionView(generics.GenericAPIView):
+    """
+    POST /api/v1/finance/subscriptions/verify-iap/
+    Verify an Apple App Store or Google Play Store in-app subscription purchase
+    and activate the matching subscription plan for the authenticated user or coach.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+    serializer_class = VerifyIAPSubscriptionSerializer
+
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        subscription = verify_iap_subscription_purchase(
+            user=request.user,
+            platform=serializer.validated_data['platform'],
+            product_id=serializer.validated_data['product_id'],
+            plan_id=str(serializer.validated_data['plan_id']) if serializer.validated_data.get('plan_id') else None,
+            transaction_id=serializer.validated_data.get('transaction_id', ''),
+            purchase_token=serializer.validated_data.get('purchase_token', ''),
+            receipt_data=serializer.validated_data.get('receipt_data', ''),
+            discount_code=serializer.validated_data.get('discount_code'),
         )
         return Response(SubscriptionSerializer(subscription, context={'request': request}).data, status=status.HTTP_200_OK)
 

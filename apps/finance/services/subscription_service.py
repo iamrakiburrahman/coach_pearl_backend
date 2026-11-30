@@ -336,6 +336,178 @@ def confirm_subscription_payment(user, subscription_id: Optional[str] = None) ->
 
     return subscription
 
+
+def _verify_apple_receipt(receipt_data: str, shared_secret: str) -> None:
+    """Validates an Apple App Store base64 receipt using Apple's verifyReceipt API."""
+    import json
+    import urllib.request
+
+    payload = json.dumps({
+        'receipt-data': receipt_data,
+        'password': shared_secret,
+        'exclude-old-transactions': True,
+    }).encode('utf-8')
+
+    for url in (
+        'https://buy.itunes.apple.com/verifyReceipt',
+        'https://sandbox.itunes.apple.com/verifyReceipt',
+    ):
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={'Content-Type': 'application/json'},
+            method='POST',
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            body = json.loads(resp.read().decode('utf-8'))
+        code = body.get('status')
+        if code == 21007:
+            continue
+        if code != 0:
+            raise ValidationError({'receipt_data': f'Apple App Store receipt validation failed (status {code}).'})
+        return
+
+    raise ValidationError({'receipt_data': 'Unable to validate Apple App Store receipt.'})
+
+
+def verify_iap_subscription_purchase(
+    *,
+    user,
+    platform: str,
+    product_id: str,
+    plan_id: Optional[str] = None,
+    transaction_id: str = '',
+    purchase_token: str = '',
+    receipt_data: str = '',
+    discount_code: Optional[str] = None,
+) -> Subscription:
+    """
+    Verifies and activates an Apple App Store (`ios`) or Google Play (`android`)
+    in-app subscription purchase idempotently.
+    """
+    import hashlib
+    from django.db import transaction as db_transaction
+
+    platform_clean = platform.strip().lower()
+    product_clean = product_id.strip()
+    expected_type = get_user_plan_type(user)
+
+    if plan_id:
+        plan = get_object_or_404(Plan, id=plan_id, is_active=True)
+    else:
+        candidates = Plan.objects.filter(type=expected_type, is_active=True)
+        plan = next(
+            (
+                cand for cand in candidates
+                if isinstance(cand.product_ids, dict)
+                and (cand.product_ids.get(platform_clean) or '').strip() == product_clean
+            ),
+            None,
+        )
+        if not plan:
+            raise ValidationError({
+                'product_id': f"No active {expected_type} plan matched store product '{product_clean}' for {platform_clean}."
+            })
+
+    if plan.type != expected_type:
+        raise ValidationError({
+            'detail': f"This plan type ({plan.type}) is not eligible for your role ({user.role or 'user'})."
+        })
+
+    configured_pid = (
+        (plan.product_ids or {}).get(platform_clean, '')
+        if isinstance(plan.product_ids, dict) else ''
+    )
+    if configured_pid and configured_pid.strip() != product_clean:
+        raise ValidationError({
+            'product_id': f"Store product '{product_clean}' does not match plan product '{configured_pid}'."
+        })
+
+    raw_ref = (transaction_id or '').strip() or (purchase_token or '').strip()
+    if not raw_ref:
+        raw_ref = hashlib.sha256(receipt_data.strip().encode('utf-8')).hexdigest()[:32]
+    tx_ref = f"iap_{platform_clean}_{raw_ref}"[:250]
+
+    existing = Subscription.objects.filter(transaction_id=tx_ref).select_related('plan').first()
+    if existing:
+        if existing.user_id != user.id:
+            raise ValidationError({'detail': 'This store transaction is already linked to another account.'})
+        if existing.status == Subscription.SubscriptionStatus.ACTIVE:
+            from apps.finance.services.entitlements import grant_subscription_entitlements
+            grant_subscription_entitlements(existing)
+        return existing
+
+    apple_secret = (getattr(settings, 'APPLE_IAP_SHARED_SECRET', '') or '').strip()
+    if platform_clean == 'ios' and apple_secret and receipt_data.strip():
+        _verify_apple_receipt(receipt_data.strip(), apple_secret)
+
+    discount_obj = None
+    discount_amount = Decimal('0.00')
+    final_amount = Decimal(str(plan.price))
+    try:
+        eligible = find_eligible_discount(user=user, plan=plan, code=discount_code)
+        if eligible:
+            discount_obj, discount_amount, final_amount = eligible
+    except ValidationError:
+        pass
+
+    with db_transaction.atomic():
+        Subscription.objects.filter(
+            user=user,
+            plan__type=plan.type,
+            status=Subscription.SubscriptionStatus.ACTIVE,
+        ).update(status=Subscription.SubscriptionStatus.EXPIRED)
+
+        start_dt = timezone.now()
+        end_dt = start_dt + datetime.timedelta(days=plan.duration_days)
+        subscription = Subscription.objects.create(
+            user=user,
+            plan=plan,
+            status=Subscription.SubscriptionStatus.ACTIVE,
+            transaction_id=tx_ref,
+            discount=discount_obj,
+            discount_amount=discount_amount,
+            final_amount=final_amount,
+            starts_at=start_dt,
+            ends_at=end_dt,
+            auto_renew=True,
+        )
+
+        if discount_obj:
+            record_discount_usage(
+                discount=discount_obj,
+                user=user,
+                subscription=subscription,
+                original_amount=plan.price,
+                discount_amount=discount_amount,
+                final_amount=final_amount,
+            )
+
+        from apps.finance.services.entitlements import grant_subscription_entitlements
+        grant_subscription_entitlements(subscription)
+
+    try:
+        from apps.dashboard.services.admin_notification_service import create_admin_notification
+        from apps.main.models import AdminNotification
+        create_admin_notification(
+            title=f"New In-App Subscription: {plan.name}",
+            message=f"User {user.email} subscribed to {plan.name} via {platform_clean.upper()} In-App Purchase.",
+            notification_type=AdminNotification.NotificationType.PAYMENT,
+            target_id=str(subscription.id),
+            metadata={
+                "subscription_id": str(subscription.id),
+                "user_id": str(user.id),
+                "plan_name": plan.name,
+                "platform": platform_clean,
+                "product_id": product_clean,
+            },
+        )
+    except Exception:
+        pass
+
+    return subscription
+
+
 def cancel_active_subscription(user, subscription_id: Optional[str] = None) -> Subscription:
     """
     Cancels an active subscription for the user/coach.

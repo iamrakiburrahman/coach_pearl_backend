@@ -874,6 +874,63 @@ class CoachColdMessageCreditView(generics.GenericAPIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
+class CoachCreditPackListView(generics.GenericAPIView):
+    """
+    GET /api/v1/coaches/credits/packs/
+    List available Stripe cold-message credit packs and current coach balance.
+    """
+    permission_classes = [IsCoach]
+
+    def get(self, request, *args, **kwargs):
+        from .services.credit import list_coach_credit_packs
+        coach_profile = coach_service.get_or_create_coach_profile(request.user)
+        return Response(list_coach_credit_packs(coach_profile), status=status.HTTP_200_OK)
+
+
+class CoachCreditCheckoutView(generics.GenericAPIView):
+    """
+    POST /api/v1/coaches/credits/checkout/
+    Initiate payment for purchasing a coach credit pack (supports saved card auto-charge).
+    """
+    permission_classes = [IsCoach]
+
+    def post(self, request, *args, **kwargs):
+        from .services.credit import initiate_coach_credit_checkout
+        pack_id = request.data.get('pack_id')
+        if not pack_id:
+            return Response({"pack_id": "This field is required."}, status=status.HTTP_400_BAD_REQUEST)
+        raw_use_saved = request.data.get('use_saved_card', True)
+        if isinstance(raw_use_saved, str):
+            use_saved_card = raw_use_saved.strip().lower() not in ('false', '0', 'no')
+        else:
+            use_saved_card = bool(raw_use_saved)
+        coach_profile = coach_service.get_or_create_coach_profile(request.user)
+        data = initiate_coach_credit_checkout(
+            coach_profile=coach_profile,
+            pack_id=str(pack_id),
+            use_saved_card=use_saved_card,
+        )
+        return Response(data, status=status.HTTP_201_CREATED)
+
+
+class CoachCreditConfirmView(generics.GenericAPIView):
+    """
+    POST /api/v1/coaches/credits/confirm/
+    Verify Stripe PaymentIntent and grant purchased credits to the coach.
+    """
+    permission_classes = [IsCoach]
+
+    def post(self, request, *args, **kwargs):
+        from .services.credit import confirm_coach_credit_purchase
+        coach_profile = coach_service.get_or_create_coach_profile(request.user)
+        result = confirm_coach_credit_purchase(
+            coach_profile=coach_profile,
+            purchase_id=request.data.get('purchase_id'),
+            payment_intent_id=request.data.get('payment_intent_id'),
+        )
+        return Response(result, status=status.HTTP_200_OK)
+
+
 class CoachFollowUpListCreateView(generics.GenericAPIView):
     """
     GET  /api/v1/coaches/follow-ups/ - List all follow-up configurations for the coach.

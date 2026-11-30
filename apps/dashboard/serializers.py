@@ -1883,6 +1883,73 @@ class DashboardDiscountCreateUpdateSerializer(serializers.ModelSerializer):
         return instance
 
 
+class DashboardCreditPackSerializer(serializers.ModelSerializer):
+    """Serializer for admin CRUD management of coach cold-message credit packs."""
+
+    class Meta:
+        from apps.coaches.models import CreditPack
+
+        model = CreditPack
+        fields = [
+            'id',
+            'slug',
+            'name',
+            'credits',
+            'price',
+            'currency',
+            'is_active',
+            'sort_order',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def validate_credits(self, value):
+        if value is None or value < 1:
+            raise serializers.ValidationError("Credits must be at least 1.")
+        return value
+
+    def validate_price(self, value):
+        if value is None or value <= Decimal('0.00'):
+            raise serializers.ValidationError("Price must be greater than 0.00.")
+        return value
+
+    def validate_currency(self, value):
+        cleaned = (value or 'USD').strip().upper()
+        if not cleaned:
+            return 'USD'
+        return cleaned
+
+    def validate_slug(self, value):
+        if not value:
+            return None
+        from django.utils.text import slugify
+        from apps.coaches.models import CreditPack
+
+        cleaned = slugify(value)[:50]
+        if not cleaned:
+            return None
+        qs = CreditPack.objects.filter(slug__iexact=cleaned)
+        if self.instance:
+            qs = qs.exclude(id=self.instance.id)
+        if qs.exists():
+            raise serializers.ValidationError(f"Slug '{cleaned}' is already in use.")
+        return cleaned
+
+    def create(self, validated_data):
+        from django.utils.text import slugify
+        from apps.coaches.models import CreditPack
+        import uuid as _uuid
+
+        if not validated_data.get('slug'):
+            base = slugify(validated_data.get('name', 'pack'))[:40] or 'pack'
+            candidate = base
+            if CreditPack.objects.filter(slug=candidate).exists():
+                candidate = f"{base[:34]}-{_uuid.uuid4().hex[:6]}"
+            validated_data['slug'] = candidate
+        return super().create(validated_data)
+
+
 
 
 

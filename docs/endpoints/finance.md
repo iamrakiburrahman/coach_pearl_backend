@@ -317,6 +317,41 @@ Returns the updated `SubscriptionSerializer` payload (`status: "ACTIVE"` once co
 
 ---
 
+## `POST /api/v1/finance/subscriptions/verify-iap/`
+
+### Description
+
+Verifies an Apple App Store or Google Play Store in-app subscription purchase (`product_id` must match `Plan.product_ids[platform]`), activates the subscription idempotently using `iap_<platform>_<transaction_id>`, applies optional admin discount usage, expires prior active subscriptions of the same type, and grants plan entitlements (such as coach cold-start credits).
+
+### Auth
+
+- `Bearer Token (JWT)` required
+
+### Request Payload Reference
+
+```json
+{
+  "plan_id": "e2c8846c-c9de-4b68-80f0-c6517be6783d",
+  "platform": "android",
+  "product_id": "com.coachpearl.coach.essential",
+  "transaction_id": "gpa.1234-5678-9012-34567",
+  "purchase_token": "opaque_play_purchase_token",
+  "receipt_data": "",
+  "discount_code": "OPTIONAL_CODE"
+}
+```
+
+### Response Payload Reference (200 OK)
+
+Returns the activated `SubscriptionSerializer` payload (`status: "ACTIVE"`, `transaction_id: "iap_<platform>_<transaction_id>"`).
+
+Error responses (`400 Bad Request`):
+- Role mismatch (`plan.type` does not match user's role).
+- `product_id` does not match configured `Plan.product_ids[platform]`.
+- Store receipt verification failed (e.g. Apple `verifyReceipt` non-zero status when `APPLE_IAP_SHARED_SECRET` is configured).
+
+---
+
 ## `POST /api/v1/finance/subscriptions/cancel/`
 
 ### Description

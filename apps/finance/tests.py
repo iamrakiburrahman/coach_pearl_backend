@@ -1076,7 +1076,22 @@ class SubscriptionEntitlementsAndInAppCheckoutAPITest(APITestCase):
             ],
         )
 
-    def test_in_app_payment_sheet_checkout_confirm_and_coach_credit_grant(self):
+    @patch('stripe.PaymentIntent.retrieve')
+    @patch('stripe.PaymentIntent.create')
+    @patch('stripe.Customer.create')
+    def test_in_app_payment_sheet_checkout_confirm_and_coach_credit_grant(
+        self, mock_cust_create, mock_pi_create, mock_pi_retrieve
+    ):
+        mock_cust_create.return_value = MagicMock(id='cus_ent_test_1')
+        mock_pi_create.return_value = MagicMock(
+            id='pi_ent_test_1',
+            client_secret='pi_ent_test_1_secret_xyz',
+            status='requires_payment_method',
+        )
+        mock_pi_retrieve.return_value = MagicMock(
+            id='pi_ent_test_1',
+            status='succeeded',
+        )
         from apps.coaches.models import CoachColdMessageCredit, CoachWallet
         from apps.coaches.services.wallet import create_payout_request
         from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -1203,5 +1218,66 @@ class SubscriptionEntitlementsAndInAppCheckoutAPITest(APITestCase):
         self.assertEqual(jg1.status_code, status.HTTP_201_CREATED)
         jg2 = self.client.post(reverse('group-join', kwargs={'pk': g2.id}))
         self.assertEqual(jg2.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_verify_iap_subscription_activates_idempotently_and_validates_product_id(self):
+        from apps.coaches.models import CoachColdMessageCredit
+
+        self.coach_plan.product_ids = {
+            'ios': 'com.coachpearl.coach.essential',
+            'android': 'com.coachpearl.coach.essential',
+        }
+        self.coach_plan.save(update_fields=['product_ids'])
+
+        self.client.force_authenticate(user=self.coach_user)
+        url = reverse('subscription-verify-iap')
+
+        # Mismatched product ID rejected
+        bad_res = self.client.post(url, {
+            'plan_id': str(self.coach_plan.id),
+            'platform': 'android',
+            'product_id': 'com.coachpearl.coach.wrong',
+            'transaction_id': 'gpa.1234-5678-9012',
+            'purchase_token': 'tok_android_abc',
+        }, format='json')
+        self.assertEqual(bad_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Valid IAP purchase activates plan and grants 8 credits
+        ok_res = self.client.post(url, {
+            'plan_id': str(self.coach_plan.id),
+            'platform': 'android',
+            'product_id': 'com.coachpearl.coach.essential',
+            'transaction_id': 'gpa.1234-5678-9012',
+            'purchase_token': 'tok_android_abc',
+        }, format='json')
+        self.assertEqual(ok_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(ok_res.data['status'], Subscription.SubscriptionStatus.ACTIVE)
+        self.assertEqual(ok_res.data['transaction_id'], 'iap_android_gpa.1234-5678-9012')
+
+        credit = CoachColdMessageCredit.objects.get(coach=self.coach_profile)
+        self.assertEqual(credit.balance, 8)
+
+        # Repeat verify with same transaction_id is idempotent (no double credit grant)
+        repeat_res = self.client.post(url, {
+            'plan_id': str(self.coach_plan.id),
+            'platform': 'android',
+            'product_id': 'com.coachpearl.coach.essential',
+            'transaction_id': 'gpa.1234-5678-9012',
+            'purchase_token': 'tok_android_abc',
+        }, format='json')
+        self.assertEqual(repeat_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(repeat_res.data['id'], ok_res.data['id'])
+        credit.refresh_from_db()
+        self.assertEqual(credit.balance, 8)
+
+        # Seeker role cannot verify a COACH IAP plan
+        self.client.force_authenticate(user=self.user)
+        role_res = self.client.post(url, {
+            'plan_id': str(self.coach_plan.id),
+            'platform': 'ios',
+            'product_id': 'com.coachpearl.coach.essential',
+            'transaction_id': '2000000999888',
+        }, format='json')
+        self.assertEqual(role_res.status_code, status.HTTP_400_BAD_REQUEST)
+
 
 

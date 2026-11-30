@@ -277,6 +277,26 @@ class SubscriptionConfirmSerializer(serializers.Serializer):
     subscription_id = serializers.UUIDField(required=False, allow_null=True, default=None)
 
 
+class VerifyIAPSubscriptionSerializer(serializers.Serializer):
+    plan_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    platform = serializers.ChoiceField(choices=['ios', 'android'], required=True)
+    product_id = serializers.CharField(required=True, max_length=255)
+    transaction_id = serializers.CharField(required=False, allow_blank=True, default='')
+    purchase_token = serializers.CharField(required=False, allow_blank=True, default='')
+    receipt_data = serializers.CharField(required=False, allow_blank=True, default='')
+    discount_code = serializers.CharField(required=False, allow_blank=True, allow_null=True, default=None)
+
+    def validate(self, attrs):
+        tx = (attrs.get('transaction_id') or '').strip()
+        token = (attrs.get('purchase_token') or '').strip()
+        receipt = (attrs.get('receipt_data') or '').strip()
+        if not tx and not token and not receipt:
+            raise serializers.ValidationError({
+                'detail': 'At least one of transaction_id, purchase_token, or receipt_data is required.'
+            })
+        return attrs
+
+
 class DiscountCheckSerializer(serializers.Serializer):
     plan_id = serializers.UUIDField(required=True)
     discount_code = serializers.CharField(required=False, allow_blank=True, allow_null=True, default=None)

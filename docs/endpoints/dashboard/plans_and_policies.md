@@ -484,6 +484,71 @@ Status: `204 No Content`
 
 ---
 
+# Admin Dashboard - Credit Packs Management
+
+---
+
+## `GET /api/v1/dashboard/credit-packs/`
+
+### Description
+Lists all configured `CreditPack` records (optional `?is_active=true|false` and `?search=name|slug`).
+
+### Auth
+- `Required` (Bearer token)
+- `Admin Roles Only`
+
+---
+
+## `POST /api/v1/dashboard/credit-packs/`
+
+### Description
+Creates a dynamic cold-message credit pack with customizable name, credits count, and price.
+
+### Auth
+- `Required` (Bearer token)
+- `Admin Roles Only`
+
+### Request Body
+```json
+{
+  "name": "VIP Surge Pack",
+  "credits": 50,
+  "price": "34.00",
+  "currency": "USD",
+  "is_active": true,
+  "sort_order": 0
+}
+```
+
+### Response (`201 Created`)
+```json
+{
+  "id": "0f46a350-6910-4275-9b1e-a120ad0c9d00",
+  "slug": "vip-surge-pack",
+  "name": "VIP Surge Pack",
+  "credits": 50,
+  "price": "34.00",
+  "currency": "USD",
+  "is_active": true,
+  "sort_order": 0,
+  "created_at": "2026-11-30T10:30:00Z",
+  "updated_at": "2026-11-30T10:30:00Z"
+}
+```
+
+---
+
+## `GET/PUT/PATCH/DELETE /api/v1/dashboard/credit-packs/<uuid:pk>/`
+
+### Description
+Retrieve, update (`name`, `credits`, `price`, `is_active`, `sort_order`), or delete a credit pack (`200 OK` / `204 No Content`).
+
+### Auth
+- `Required` (Bearer token)
+- `Admin Roles Only`
+
+---
+
 # Admin Dashboard - Discounts Management
 
 ---

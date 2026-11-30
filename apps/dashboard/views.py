@@ -60,7 +60,9 @@ from apps.dashboard.serializers import (
     AdminNotificationBulkDeleteSerializer,
     DashboardDiscountListSerializer,
     DashboardDiscountCreateUpdateSerializer,
+    DashboardCreditPackSerializer,
 )
+from apps.coaches.models import CreditPack
 from apps.finance.models import Discount
 from apps.dashboard.services.admin_notification_service import (
     get_admin_notifications_queryset,
@@ -1617,6 +1619,40 @@ class DashboardDiscountRetrieveUpdateDestroyView(generics.RetrieveUpdateDestroyA
         discount = serializer.save()
         output_serializer = DashboardDiscountListSerializer(discount, context={'request': request})
         return Response(output_serializer.data, status=status.HTTP_200_OK)
+
+
+class DashboardCreditPackListCreateView(ListCreateAPIView):
+    """
+    GET /api/v1/dashboard/credit-packs/ - List all configurable credit packs.
+    POST /api/v1/dashboard/credit-packs/ - Create a new credit pack (name, credits, price).
+    """
+    permission_classes = [IsAdminUser]
+    pagination_class = DefaultPagination
+    serializer_class = DashboardCreditPackSerializer
+
+    def get_queryset(self):
+        qs = CreditPack.objects.all().order_by('sort_order', 'credits', 'price', 'created_at')
+        is_active = self.request.query_params.get('is_active')
+        if is_active is not None:
+            if is_active.lower() in ('true', '1'):
+                qs = qs.filter(is_active=True)
+            elif is_active.lower() in ('false', '0'):
+                qs = qs.filter(is_active=False)
+        search = self.request.query_params.get('search')
+        if search and search.strip():
+            term = search.strip()
+            qs = qs.filter(Q(name__icontains=term) | Q(slug__icontains=term))
+        return qs
+
+
+class DashboardCreditPackRetrieveUpdateDestroyView(generics.RetrieveUpdateDestroyAPIView):
+    """
+    GET/PUT/PATCH/DELETE /api/v1/dashboard/credit-packs/<uuid:pk>/
+    Manage a credit pack's name, credits, price, active state, or delete it.
+    """
+    permission_classes = [IsAdminUser]
+    serializer_class = DashboardCreditPackSerializer
+    queryset = CreditPack.objects.all()
 
 
 

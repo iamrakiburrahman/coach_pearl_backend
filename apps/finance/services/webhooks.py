@@ -83,9 +83,14 @@ def process_stripe_webhook(
     # 3. Check standard Stripe Checkout / Payment events
     if event_type in ['checkout.session.completed', 'payment_intent.succeeded', 'invoice.payment_succeeded']:
         data_obj = event_data.get('data', {}).get('object', {})
+        metadata = data_obj.get('metadata', {}) or {}
+        if metadata.get('type') == 'cold_credit_pack' and data_obj.get('id'):
+            from apps.coaches.services.credit import fulfill_coach_credit_purchase
+            result = fulfill_coach_credit_purchase(data_obj['id'])
+            return {"type": "cold_credit_pack", **result}
         transaction_id = (
             data_obj.get('client_reference_id')
-            or data_obj.get('metadata', {}).get('transaction_id')
+            or metadata.get('transaction_id')
             or data_obj.get('id')
         )
         if transaction_id:

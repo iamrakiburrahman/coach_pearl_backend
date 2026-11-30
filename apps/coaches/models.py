@@ -685,6 +685,72 @@ class ColdMessageCreditTransaction(models.Model):
         return f"Credit Tx {self.id}: {self.transaction_type} ({self.amount}) - Balance: {self.balance_after}"
 
 
+class CreditPack(models.Model):
+    """Configurable cold-message credit packs managed from the admin dashboard."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    slug = models.SlugField(max_length=50, unique=True, null=True, blank=True)
+    name = models.CharField(max_length=120)
+    credits = models.PositiveIntegerField()
+    price = models.DecimalField(max_digits=10, decimal_places=2)
+    currency = models.CharField(max_length=10, default='USD')
+    is_active = models.BooleanField(default=True)
+    sort_order = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'credit_packs'
+        ordering = ['sort_order', 'credits', 'price', 'created_at']
+
+    def __str__(self):
+        return f"{self.name} ({self.credits} credits - {self.price} {self.currency})"
+
+
+class CoachCreditPurchase(models.Model):
+    """Tracks Stripe credit-pack purchases made by coaches for cold outreach."""
+
+    class PurchaseStatus(models.TextChoices):
+        PENDING = 'PENDING', 'Pending'
+        SUCCEEDED = 'SUCCEEDED', 'Succeeded'
+        FAILED = 'FAILED', 'Failed'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    coach = models.ForeignKey(
+        CoachProfile,
+        on_delete=models.CASCADE,
+        related_name='credit_purchases',
+    )
+    pack_id = models.CharField(max_length=50)
+    credits = models.PositiveIntegerField()
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    currency = models.CharField(max_length=10, default='USD')
+    stripe_payment_intent_id = models.CharField(
+        max_length=255,
+        unique=True,
+        null=True,
+        blank=True,
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=PurchaseStatus.choices,
+        default=PurchaseStatus.PENDING,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'coach_credit_purchases'
+        indexes = [
+            models.Index(fields=['coach', 'status']),
+            models.Index(fields=['stripe_payment_intent_id']),
+        ]
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"CreditPurchase {self.id}: {self.credits} credits (${self.amount} - {self.status})"
+
+
 class FollowUpFrequency(models.TextChoices):
     """Preset labels kept for options UI / backward compatibility."""
     SEVEN_DAYS = '7_days', '7 Days'

@@ -2807,6 +2807,187 @@ class CoachRescheduleAPITest(APITestCase):
         self.assertEqual(cancel_resp.data['status'], 'CANCELLED')
 
 
+class CoachCreditPackPurchaseAPITest(APITestCase):
+    def setUp(self):
+        self.coach_user = User.objects.create_user(
+            email="credit_coach@example.com",
+            password="password123",
+            role="coach",
+        )
+        self.coach_profile = CoachProfile.objects.create(
+            user=self.coach_user,
+            name="Credit Coach",
+            verified=True,
+            status=CoachProfile.CoachStatus.APPROVED,
+        )
+        self.seeker_user = User.objects.create_user(
+            email="credit_seeker@example.com",
+            password="password123",
+            role="user",
+        )
+
+    def test_non_coach_cannot_access_credit_packs(self):
+        self.client.force_authenticate(user=self.seeker_user)
+        res = self.client.get(reverse('coach-credit-packs'))
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    @patch('stripe.PaymentIntent.retrieve')
+    @patch('stripe.PaymentIntent.create')
+    @patch('stripe.Customer.create')
+    def test_credit_pack_list_stripe_checkout_and_idempotent_confirm(
+        self, mock_cust_create, mock_pi_create, mock_pi_retrieve
+    ):
+        from apps.coaches.models import CoachColdMessageCredit, CoachCreditPurchase
+
+        mock_cust_create.return_value = MagicMock(id='cus_credit_test_1')
+        mock_pi_create.return_value = MagicMock(
+            id='pi_credit_test_1',
+            client_secret='pi_credit_test_1_secret_xyz',
+            status='requires_payment_method',
+        )
+        mock_pi_retrieve.return_value = MagicMock(
+            id='pi_credit_test_1',
+            status='succeeded',
+        )
+
+        self.client.force_authenticate(user=self.coach_user)
+
+        # 1. List packs + initial balance 0
+        packs_res = self.client.get(reverse('coach-credit-packs'))
+        self.assertEqual(packs_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(packs_res.data['balance'], 0)
+        self.assertGreaterEqual(len(packs_res.data['packs']), 3)
+
+        # 2. Invalid pack_id rejected
+        bad_checkout = self.client.post(
+            reverse('coach-credit-checkout'),
+            {'pack_id': 'non_existent_pack'},
+            format='json',
+        )
+        self.assertEqual(bad_checkout.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 3. Checkout starter_10
+        checkout_res = self.client.post(
+            reverse('coach-credit-checkout'),
+            {'pack_id': 'starter_10'},
+            format='json',
+        )
+        self.assertEqual(checkout_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(checkout_res.data['credits'], 10)
+        self.assertEqual(checkout_res.data['client_secret'], 'pi_credit_test_1_secret_xyz')
+        purchase_id = checkout_res.data['purchase_id']
+
+        # 4. Confirm credits
+        confirm_res = self.client.post(
+            reverse('coach-credit-confirm'),
+            {'purchase_id': purchase_id, 'payment_intent_id': 'pi_credit_test_1'},
+            format='json',
+        )
+        self.assertEqual(confirm_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(confirm_res.data['status'], CoachCreditPurchase.PurchaseStatus.SUCCEEDED)
+        self.assertEqual(confirm_res.data['balance'], 10)
+
+        credit = CoachColdMessageCredit.objects.get(coach=self.coach_profile)
+        self.assertEqual(credit.balance, 10)
+
+        # 5. Repeat confirm does not double-credit
+        repeat_res = self.client.post(
+            reverse('coach-credit-confirm'),
+            {'purchase_id': purchase_id, 'payment_intent_id': 'pi_credit_test_1'},
+            format='json',
+        )
+        self.assertEqual(repeat_res.status_code, status.HTTP_200_OK)
+        credit.refresh_from_db()
+        self.assertEqual(credit.balance, 10)
+
+    @patch('stripe.PaymentIntent.create')
+    @patch('stripe.Customer.create')
+    def test_dashboard_credit_pack_crud_and_saved_card_instant_charge(
+        self, mock_cust_create, mock_pi_create
+    ):
+        from apps.finance.models import UserPaymentProfile
+        from apps.coaches.models import CoachColdMessageCredit, CreditPack
+
+        admin_user = User.objects.create_user(
+            email="credit_admin@example.com",
+            password="password123",
+            role="admin",
+            is_staff=True,
+        )
+        mock_cust_create.return_value = MagicMock(id='cus_saved_card_1')
+        mock_pi_create.return_value = MagicMock(
+            id='pi_saved_credit_1',
+            client_secret='pi_saved_credit_1_secret_abc',
+            status='succeeded',
+        )
+
+        # 1. Admin creates and updates a dynamic CreditPack from dashboard
+        self.client.force_authenticate(user=admin_user)
+        create_res = self.client.post(
+            reverse('dashboard-credit-packs-list-create'),
+            {'name': 'VIP Surge Pack', 'credits': 45, 'price': '29.50', 'sort_order': 0},
+            format='json',
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        pack_uuid = create_res.data['id']
+
+        patch_res = self.client.patch(
+            reverse('dashboard-credit-packs-detail', kwargs={'pk': pack_uuid}),
+            {'name': 'VIP Mega Pack', 'credits': 50, 'price': '34.00'},
+            format='json',
+        )
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_res.data['name'], 'VIP Mega Pack')
+        self.assertEqual(patch_res.data['credits'], 50)
+        self.assertEqual(patch_res.data['price'], '34.00')
+
+        # 2. Coach has a saved card -> pack list exposes has_saved_card and updated pack
+        UserPaymentProfile.objects.create(
+            user=self.coach_user,
+            stripe_customer_id='cus_saved_card_1',
+            default_payment_method_id='pm_saved_visa_4242',
+            card_brand='visa',
+            card_last4='4242',
+            card_exp_month=12,
+            card_exp_year=2028,
+        )
+        self.client.force_authenticate(user=self.coach_user)
+        packs_res = self.client.get(reverse('coach-credit-packs'))
+        self.assertEqual(packs_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(packs_res.data['has_saved_card'])
+        self.assertEqual(packs_res.data['saved_card']['last4'], '4242')
+        self.assertEqual(packs_res.data['packs'][0]['id'], pack_uuid)
+        self.assertEqual(packs_res.data['packs'][0]['name'], 'VIP Mega Pack')
+
+        # 3. Checkout charges saved card immediately and credits wallet without separate confirm
+        checkout_res = self.client.post(
+            reverse('coach-credit-checkout'),
+            {'pack_id': pack_uuid, 'use_saved_card': True},
+            format='json',
+        )
+        self.assertEqual(checkout_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(checkout_res.data['status'], 'SUCCEEDED')
+        self.assertTrue(checkout_res.data['charged_saved_card'])
+        self.assertEqual(checkout_res.data['credits_added'], 50)
+        self.assertEqual(checkout_res.data['balance'], 50)
+        mock_pi_create.assert_called_once()
+        self.assertEqual(mock_pi_create.call_args.kwargs['payment_method'], 'pm_saved_visa_4242')
+        self.assertTrue(mock_pi_create.call_args.kwargs['off_session'])
+        self.assertTrue(mock_pi_create.call_args.kwargs['confirm'])
+
+        credit = CoachColdMessageCredit.objects.get(coach=self.coach_profile)
+        self.assertEqual(credit.balance, 50)
+
+        # 4. Admin deletes custom pack cleanly
+        self.client.force_authenticate(user=admin_user)
+        del_res = self.client.delete(
+            reverse('dashboard-credit-packs-detail', kwargs={'pk': pack_uuid}),
+        )
+        self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(CreditPack.objects.filter(id=pack_uuid).exists())
+
+
+
 
 
 
