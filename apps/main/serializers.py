@@ -130,15 +130,20 @@ class ReportSerializer(serializers.ModelSerializer):
 
 
 class PolicySerializer(serializers.ModelSerializer):
+    support_email = serializers.SerializerMethodField()
+
     class Meta:
         model = Policy
-        fields = ['id', 'type', 'content', 'created_at', 'updated_at']
+        fields = ['id', 'type', 'content', 'support_email', 'created_at', 'updated_at']
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_support_email(self, obj) -> str:
+        return SiteSetting.get_settings().support_email or 'support@strongby2.com'
 
 
 class SiteSettingSerializer(serializers.ModelSerializer):
     """
-    Serializer for the SiteSetting model exposing session, call, and text commissions.
+    Serializer for the SiteSetting model exposing session, call, text commissions, and support email.
     """
     session_commission = serializers.DecimalField(
         source='session_commision',
@@ -155,6 +160,7 @@ class SiteSettingSerializer(serializers.ModelSerializer):
             'session_commission',
             'call_commission_percentage',
             'text_commission_percentage',
+            'support_email',
             'updated_at'
         ]
 

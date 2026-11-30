@@ -8,6 +8,7 @@ class SiteSetting(models.Model):
     session_commision = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'))
     call_commission_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'))
     text_commission_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'))
+    support_email = models.EmailField(default='support@strongby2.com', blank=True)
 
     updated_at = models.DateTimeField(auto_now=True)
 

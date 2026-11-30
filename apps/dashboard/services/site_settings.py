@@ -44,6 +44,7 @@ def get_dashboard_settings_data() -> dict:
         "session_commission": f"{site_setting.session_commision:.2f}",
         "call_commission_percentage": f"{site_setting.call_commission_percentage:.2f}",
         "text_commission_percentage": f"{site_setting.text_commission_percentage:.2f}",
+        "support_email": site_setting.support_email or "support@strongby2.com",
         "subscription_plans": plan_stats_list
     }
 
@@ -51,10 +52,11 @@ def get_dashboard_settings_data() -> dict:
 def update_site_session_commission(
     commission: Decimal = None,
     call_commission: Decimal = None,
-    text_commission: Decimal = None
+    text_commission: Decimal = None,
+    support_email: str = None,
 ) -> SiteSetting:
     """
-    Updates and saves session, call/minute, and text commissions in SiteSetting.
+    Updates and saves session, call/minute, text commissions, and support email in SiteSetting.
     """
     site_setting = SiteSetting.get_settings()
     if commission is not None:
@@ -63,6 +65,8 @@ def update_site_session_commission(
         site_setting.call_commission_percentage = call_commission
     if text_commission is not None:
         site_setting.text_commission_percentage = text_commission
+    if support_email is not None:
+        site_setting.support_email = support_email.strip()
     site_setting.save()
     return site_setting
 

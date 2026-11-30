@@ -601,10 +601,12 @@ class DashboardSettingsView(GenericAPIView):
         commission = serializer.validated_data.get('session_commission')
         call_commission = serializer.validated_data.get('call_commission_percentage')
         text_commission = serializer.validated_data.get('text_commission_percentage')
+        support_email = serializer.validated_data.get('support_email')
         update_site_session_commission(
             commission=commission,
             call_commission=call_commission,
-            text_commission=text_commission
+            text_commission=text_commission,
+            support_email=support_email,
         )
 
         settings_data = get_dashboard_settings_data()

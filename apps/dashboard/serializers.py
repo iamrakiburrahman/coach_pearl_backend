@@ -480,6 +480,7 @@ class DashboardSettingsSerializer(serializers.Serializer):
     session_commission = serializers.CharField()
     call_commission_percentage = serializers.CharField()
     text_commission_percentage = serializers.CharField()
+    support_email = serializers.EmailField(allow_blank=True, required=False)
     subscription_plans = DashboardPlanStatSerializer(many=True)
 
 
@@ -505,6 +506,7 @@ class DashboardSettingsUpdateSerializer(serializers.Serializer):
         min_value=Decimal('0.00'),
         max_value=Decimal('100.00')
     )
+    support_email = serializers.EmailField(required=False, allow_blank=False)
 
     def validate(self, attrs):
         if not attrs:
