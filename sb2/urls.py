@@ -19,16 +19,26 @@ from django.urls import path, include
 from django.shortcuts import redirect
 from django.conf import settings
 from django.conf.urls.static import static
-from apps.main.views import AssetLinksView, AppleAppSiteAssociationView
+from apps.main.views import (
+    AssetLinksView,
+    AppleAppSiteAssociationView,
+    DeepLinkFallbackView,
+)
 from sb2.views import home
 
 urlpatterns = [
     path('', home, name='home'),
     path('accounts/profile/', lambda request: redirect('/admin/')),
 
-    # Mobile app deep link verification endpoints
+    # Mobile app deep link verification endpoints & browser fallbacks
     path('.well-known/assetlinks.json', AssetLinksView.as_view(), name='assetlinks-json'),
     path('.well-known/apple-app-site-association', AppleAppSiteAssociationView.as_view(), name='apple-app-site-association'),
+    path('apple-app-site-association', AppleAppSiteAssociationView.as_view(), name='apple-app-site-association-root'),
+    path('posts/<str:item_id>', DeepLinkFallbackView.as_view(), {'entity_type': 'posts'}, name='deeplink-fallback-post'),
+    path('groups/<str:item_id>', DeepLinkFallbackView.as_view(), {'entity_type': 'groups'}, name='deeplink-fallback-group'),
+    path('group-posts/<str:item_id>', DeepLinkFallbackView.as_view(), {'entity_type': 'group-posts'}, name='deeplink-fallback-group-post'),
+    path('coaches/<str:item_id>', DeepLinkFallbackView.as_view(), {'entity_type': 'coaches'}, name='deeplink-fallback-coach'),
+    path('users/<str:item_id>', DeepLinkFallbackView.as_view(), {'entity_type': 'users'}, name='deeplink-fallback-user'),
 
     path('admin/', admin.site.urls),
     path('api/v1/accounts/', include('apps.accounts.urls')),

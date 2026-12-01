@@ -23,6 +23,7 @@ from .services.notification_service import (
 )
 from apps.user.paginations import DefaultPagination
 from .services.app_verification import (
+    build_deep_link_fallback_html,
     get_android_assetlinks,
     get_ios_apple_app_site_association,
 )
@@ -103,6 +104,21 @@ class AppleAppSiteAssociationView(APIView):
     def get(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         data = get_ios_apple_app_site_association()
         return Response(data, status=status.HTTP_200_OK)
+
+
+class DeepLinkFallbackView(APIView):
+    """
+    GET /posts/<item_id>, /groups/<item_id>, /group-posts/<item_id>,
+        /coaches/<item_id>, /users/<item_id>
+    Browser fallback page that redirects into the Pearl mobile app via custom scheme.
+    """
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    def get(self, request: Request, entity_type: str, item_id: str, *args: Any, **kwargs: Any):
+        from django.http import HttpResponse
+        html = build_deep_link_fallback_html(entity_type=entity_type, item_id=item_id)
+        return HttpResponse(html, content_type="text/html; charset=utf-8", status=status.HTTP_200_OK)
 
 
 class UserNotificationListView(generics.ListAPIView):
