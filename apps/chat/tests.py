@@ -1104,7 +1104,7 @@ class CoachPaidClientMessagingTests(APITestCase):
         self.assertEqual(detail_res.status_code, status.HTTP_200_OK)
         self.assertTrue(detail_res.data['is_free_for_seeker'])
 
-        # Seeker replies for free without TextAuthorization
+        # Seeker replies for free without TextAuthorization (1st free message)
         self.client.force_authenticate(user=self.caller_client)
         free_msg_res = self.client.post(
             reverse('message-list', kwargs={'conversation_id': conv_id}),
@@ -1114,8 +1114,63 @@ class CoachPaidClientMessagingTests(APITestCase):
         self.assertEqual(free_msg_res.status_code, status.HTTP_201_CREATED)
         self.assertEqual(TextMessageUsage.objects.filter(coach=self.coach_profile).count(), 0)
 
-        # Coach clicks Free a second time -> deactivates free mode
+        # Free mode automatically resets to paid after 1 seeker message
+        after_first_detail = self.client.get(
+            reverse('conversation-detail', kwargs={'conversation_id': conv_id})
+        )
+        self.assertEqual(after_first_detail.status_code, status.HTTP_200_OK)
+        self.assertFalse(after_first_detail.data['is_free_for_seeker'])
+
+        # Seeker's 2nd message is back on paid counter -> blocked without text authorization
+        paid_msg_res = self.client.post(
+            reverse('message-list', kwargs={'conversation_id': conv_id}),
+            {"message": "This second message requires payment again"},
+            format='json',
+        )
+        self.assertEqual(paid_msg_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Coach activates Free mode again -> seeker gets 1 more free message, then paid again
         self.client.force_authenticate(user=self.coach_user)
+        re_on_res = self.client.post(
+            reverse('conversation-toggle-free', kwargs={'conversation_id': conv_id}),
+            {},
+            format='json',
+        )
+        self.assertEqual(re_on_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(re_on_res.data['is_free_for_seeker'])
+
+        # Coach sending a reply does not consume the seeker's 1-message free pass
+        coach_reply_res = self.client.post(
+            reverse('message-list', kwargs={'conversation_id': conv_id}),
+            {"message": "Go ahead and send your update."},
+            format='json',
+        )
+        self.assertEqual(coach_reply_res.status_code, status.HTTP_201_CREATED)
+
+        self.client.force_authenticate(user=self.caller_client)
+        second_free_res = self.client.post(
+            reverse('message-list', kwargs={'conversation_id': conv_id}),
+            {"message": "Thanks, here is my single free reply!"},
+            format='json',
+        )
+        self.assertEqual(second_free_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(TextMessageUsage.objects.filter(coach=self.coach_profile).count(), 0)
+
+        # Immediately paid again on the next message
+        blocked_again_res = self.client.post(
+            reverse('message-list', kwargs={'conversation_id': conv_id}),
+            {"message": "Should require payment again"},
+            format='json',
+        )
+        self.assertEqual(blocked_again_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Coach can also manually toggle Free off before seeker uses it
+        self.client.force_authenticate(user=self.coach_user)
+        self.client.post(
+            reverse('conversation-toggle-free', kwargs={'conversation_id': conv_id}),
+            {"is_free": True},
+            format='json',
+        )
         off_res = self.client.post(
             reverse('conversation-toggle-free', kwargs={'conversation_id': conv_id}),
             {},
@@ -1123,12 +1178,3 @@ class CoachPaidClientMessagingTests(APITestCase):
         )
         self.assertEqual(off_res.status_code, status.HTTP_200_OK)
         self.assertFalse(off_res.data['is_free_for_seeker'])
-
-        # Seeker is back on paid counter -> blocked without text authorization
-        self.client.force_authenticate(user=self.caller_client)
-        paid_msg_res = self.client.post(
-            reverse('message-list', kwargs={'conversation_id': conv_id}),
-            {"message": "This message requires payment again"},
-            format='json',
-        )
-        self.assertEqual(paid_msg_res.status_code, status.HTTP_400_BAD_REQUEST)

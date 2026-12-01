@@ -134,17 +134,19 @@ def create_message(sender, conversation, message_text):
                 from rest_framework.exceptions import ValidationError
                 raise ValidationError({"detail": "Cannot send message to an inactive coach."})
 
+    free_consumed = False
     with transaction.atomic():
+        conv = Conversation.objects.select_for_update().get(id=conversation.id)
         if recipient:
             from apps.coaches.services.credit import charge_coach_cold_credit_if_needed
             charge_coach_cold_credit_if_needed(
                 sender=sender,
                 recipient=recipient,
-                conversation=conversation,
+                conversation=conv,
             )
 
         msg = ConversationMessage.objects.create(
-            conversation=conversation,
+            conversation=conv,
             sender=sender,
             message=message_text,
             message_type='TEXT'
@@ -156,10 +158,25 @@ def create_message(sender, conversation, message_text):
                 sender=sender,
                 recipient=recipient,
                 message_obj=msg,
-                conversation=conversation,
+                conversation=conv,
             )
 
+            # Free messaging is a single-message pass: once the seeker sends 1 free
+            # message to a coach, revert the thread back to paid automatically.
+            is_sender_coach = getattr(sender, 'role', '') == 'coach' or hasattr(sender, 'coach_profile')
+            is_recipient_coach = hasattr(recipient, 'coach_profile')
+            if not is_sender_coach and is_recipient_coach and conv.is_free_for_seeker:
+                from django.utils import timezone
+                conv.is_free_for_seeker = False
+                conv.free_toggled_at = timezone.now()
+                conv.save(update_fields=['is_free_for_seeker', 'free_toggled_at'])
+                conversation.is_free_for_seeker = False
+                conversation.free_toggled_at = conv.free_toggled_at
+                free_consumed = True
+
     broadcast_message(msg)
+    if free_consumed:
+        broadcast_conversation_free_status(conv)
     return msg
 
 
