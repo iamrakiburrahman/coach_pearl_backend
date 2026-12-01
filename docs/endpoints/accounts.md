@@ -84,6 +84,37 @@ Error responses:
 
 ---
 
+## POST /api/v1/accounts/google-login/
+
+Description: Verify a Google Sign-In `id_token` (or `access_token`), create/activate the user if needed, and issue JWT `access` and `refresh` tokens.
+
+Auth: Not required
+
+Request JSON:
+
+```json
+{
+  "id_token": "<google_id_token>",
+  "access_token": "<optional_google_access_token>"
+}
+```
+
+Success response (200):
+
+```json
+{
+  "access": "<access_token>",
+  "refresh": "<refresh_token>",
+  "is_new_user": false
+}
+```
+
+Error responses:
+
+- 400: Missing/invalid/unverified Google token, blocked user, or admin account
+
+---
+
 ## POST /api/v1/accounts/login/
 
 Description: Obtain JWT `access` and `refresh` tokens.

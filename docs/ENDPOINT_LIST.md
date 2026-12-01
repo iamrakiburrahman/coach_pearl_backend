@@ -7,6 +7,7 @@ This index lists available API endpoints and links to the per-app reference page
 - [POST /api/v1/accounts/register/](endpoints/accounts.md) — Register a new user (sends OTP email)
 - [POST /api/v1/accounts/verify-email/](endpoints/accounts.md) — Verify email with OTP
 - [POST /api/v1/accounts/login/](endpoints/accounts.md) — Obtain JWT access and refresh tokens
+- [POST /api/v1/accounts/google-login/](endpoints/accounts.md) — Authenticate or register via Google Sign-In (`id_token` / `access_token`)
 - [POST /api/v1/accounts/token/refresh/](endpoints/accounts.md) — Refresh JWT access token
 - [POST /api/v1/accounts/logout/](endpoints/accounts.md) — Logout / revoke session (authenticated)
 - [POST /api/v1/accounts/password-reset/](endpoints/accounts.md) — Send OTP to reset password

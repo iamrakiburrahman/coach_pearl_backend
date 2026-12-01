@@ -13,15 +13,34 @@ from .serializers import (
     UserSerializer, 
     VerifyEmailSerializer,
     ChangePasswordSerializer,
-    SelectRoleSerializer
+    SelectRoleSerializer,
+    GoogleLoginSerializer,
 )
 from .services.logout import handle_logout
+from .services.social_auth import authenticate_or_create_google_user
 from rest_framework import status
 from .utils import send_otp_email, check_otp, use_otp
 from .models import User
 
 class CustomTokenObtainPairView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
+
+
+class GoogleLoginView(GenericAPIView):
+    """
+    POST /api/v1/accounts/google-login/
+    Authenticate or register a user via Google Sign-In id_token / access_token.
+    """
+    serializer_class = GoogleLoginSerializer
+
+    def post(self, request):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        tokens = authenticate_or_create_google_user(
+            id_token=serializer.validated_data.get("id_token"),
+            access_token=serializer.validated_data.get("access_token"),
+        )
+        return Response(tokens, status=status.HTTP_200_OK)
 
 class RegisterView(GenericAPIView):
     serializer_class = RegisterSerializer

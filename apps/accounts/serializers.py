@@ -59,6 +59,20 @@ class VerifyEmailSerializer(serializers.Serializer):
     email = serializers.EmailField()
     otp = serializers.CharField(max_length=6)
 
+
+class GoogleLoginSerializer(serializers.Serializer):
+    id_token = serializers.CharField(required=False, allow_blank=True)
+    access_token = serializers.CharField(required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        id_tok = (attrs.get("id_token") or "").strip()
+        acc_tok = (attrs.get("access_token") or "").strip()
+        if not id_tok and not acc_tok:
+            raise serializers.ValidationError(
+                {"detail": "A Google id_token or access_token is required."}
+            )
+        return attrs
+
 class ResetPasswordConfirmSerializer(serializers.Serializer):
     email = serializers.EmailField()
     otp = serializers.CharField(max_length=6)

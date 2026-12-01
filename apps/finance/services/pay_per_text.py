@@ -14,15 +14,28 @@ from apps.finance.services.payment_method import get_or_create_user_payment_prof
 from apps.finance.services.stripe_utils import (
     create_stripe_pre_authorization,
     capture_stripe_pre_authorization,
-    cancel_stripe_pre_authorization
+    cancel_stripe_pre_authorization,
+    sync_pending_payment_intent_authorization,
 )
 
 
 def get_active_text_authorization(user) -> Optional[TextAuthorization]:
     """
     Returns an active text authorization for the user that is not expired and has remaining balance.
+    Reconciles any non-expired PENDING authorization with Stripe first so newly confirmed
+    top-up holds are promoted even when an older, smaller AUTHORIZED hold exists.
     """
     now_dt = timezone.now()
+    pending = TextAuthorization.objects.filter(
+        user=user,
+        status=TextAuthorization.AuthStatus.PENDING,
+        valid_until__gt=now_dt
+    ).order_by('-created_at').first()
+    if pending:
+        sync_pending_payment_intent_authorization(
+            pending, TextAuthorization.AuthStatus.AUTHORIZED
+        )
+
     return TextAuthorization.objects.filter(
         user=user,
         status=TextAuthorization.AuthStatus.AUTHORIZED,
@@ -41,7 +54,7 @@ def get_or_create_daily_text_authorization(
     The hold is valid until the end of the day (23:59:59 in local/UTC time).
     """
     active_auth = get_active_text_authorization(user)
-    if active_auth and active_auth.remaining_amount > Decimal('0.00'):
+    if active_auth and active_auth.remaining_amount >= hold_amount:
         return active_auth
 
     if hold_amount <= Decimal('0.00'):

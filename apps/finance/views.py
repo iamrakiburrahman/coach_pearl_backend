@@ -321,6 +321,10 @@ class CallAuthorizationDetailView(generics.GenericAPIView):
         if not auth:
             return Response({"detail": "No call authorization found."}, status=status.HTTP_404_NOT_FOUND)
 
+        if auth.status == CallAuthorization.AuthStatus.PENDING:
+            from .services.stripe_utils import sync_pending_payment_intent_authorization
+            sync_pending_payment_intent_authorization(auth, CallAuthorization.AuthStatus.AUTHORIZED)
+
         return Response(CallAuthorizationSerializer(auth).data, status=status.HTTP_200_OK)
 
 

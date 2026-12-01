@@ -30,6 +30,30 @@ def is_mock_stripe() -> bool:
     return secret.startswith(('sk_test_mock', 'mock', 'sk_test_placeholder')) or not secret
 
 
+def sync_pending_payment_intent_authorization(auth_obj, authorized_status: str) -> bool:
+    """
+    Reconciles a PENDING pre-authorization with Stripe when webhooks are delayed
+    or unavailable (e.g. local dev). Promotes to `authorized_status` if Stripe
+    reports `requires_capture` or `succeeded`.
+    """
+    if not auth_obj or getattr(auth_obj, 'status', None) != 'PENDING':
+        return False
+    pi_id = getattr(auth_obj, 'stripe_payment_intent_id', None) or ''
+    if not pi_id or pi_id.startswith('pi_mock_') or is_mock_stripe():
+        return False
+    try:
+        st = get_stripe()
+        intent = st.PaymentIntent.retrieve(pi_id)
+        intent_status = intent.get('status') if isinstance(intent, dict) else getattr(intent, 'status', None)
+        if intent_status in ('requires_capture', 'succeeded'):
+            auth_obj.status = authorized_status
+            auth_obj.save(update_fields=['status'])
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def create_or_get_stripe_customer(user, payment_profile) -> str:
     """
     Ensures a Stripe customer exists for the user and persists it in UserPaymentProfile.
