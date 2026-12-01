@@ -313,6 +313,7 @@ class CallPreAuthorizationRequestSerializer(serializers.Serializer):
 
 class CallAuthorizationSerializer(serializers.ModelSerializer):
     coach_name = serializers.SerializerMethodField()
+    coach_user_id = serializers.UUIDField(source='coach.user_id', read_only=True)
 
     class Meta:
         from apps.finance.models import CallAuthorization
@@ -321,6 +322,7 @@ class CallAuthorizationSerializer(serializers.ModelSerializer):
             'id',
             'user',
             'coach',
+            'coach_user_id',
             'coach_name',
             'call',
             'stripe_payment_intent_id',
