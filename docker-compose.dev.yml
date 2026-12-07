@@ -16,7 +16,6 @@ services:
       - static_volume:/app/staticfiles
       - media_volume:/app/media
     ports:
-      - "8000:8000"
       - "5003:8000"
 
   bidding_scheduler:
@@ -27,4 +26,4 @@ services:
 
   nginx:
     ports:
-      - "8080:80"
+      - "8081:80"
