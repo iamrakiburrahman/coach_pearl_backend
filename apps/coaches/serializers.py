@@ -89,7 +89,8 @@ class CoachProfileSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'location', 'description', 'rating', 'total_reviews', 'verified',
             'specialties', 'coaching_styles', 'years_of_experience', 'expertise_level', 'elevator_pitch', 'bio',
-            'per_minute_rate', 'per_text_rate', 'cancellation_policy', 'cancellation_prior',
+            'per_minute_rate', 'is_per_minute_active', 'per_text_rate', 'is_per_text_active',
+            'cancellation_policy', 'cancellation_prior',
             'profile_completed', 'avatar', 'stripe_connected', 'certifications', 'availabilities', 'unavailabilities', 'services'
         ]
         read_only_fields = [

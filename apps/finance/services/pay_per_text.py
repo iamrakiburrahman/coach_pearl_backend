@@ -127,6 +127,12 @@ def record_text_message_usage(sender, recipient, message_obj, conversation=None)
     if not coach_profile.verified or coach_profile.status != 'approved' or not recipient.is_active:
         return None
 
+    if not getattr(coach_profile, 'is_per_text_active', True):
+        raise serializers.ValidationError({
+            "detail": "This coach has currently turned off pay-per-text messaging.",
+            "code": "pay_per_text_disabled",
+        })
+
     rate = coach_profile.per_text_rate or Decimal('0.00')
     if rate <= Decimal('0.00'):
         return None

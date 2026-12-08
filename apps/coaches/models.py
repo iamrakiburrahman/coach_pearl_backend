@@ -34,7 +34,9 @@ class CoachProfile(models.Model):
     avatar = models.FileField(upload_to='coach_avatars/', blank=True, null=True)
     
     per_minute_rate = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    is_per_minute_active = models.BooleanField(default=True)
     per_text_rate = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    is_per_text_active = models.BooleanField(default=True)
     cancellation_policy = models.TextField(blank=True, null=True)
     cancellation_prior = models.CharField(max_length=50, blank=True, null=True)
     

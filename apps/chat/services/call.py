@@ -137,7 +137,7 @@ def initiate_call(
     # Pay-per-call pre-authorization check if calling a coach without an active booking session
     coach_profile = getattr(receiver, 'coach_profile', None)
     call_auth = None
-    if coach_profile and getattr(coach_profile, 'per_minute_rate', Decimal('0.00')) > Decimal('0.00'):
+    if coach_profile:
         from apps.coaches.models import BookingSession
         has_active_booking = BookingSession.objects.filter(
             coach=coach_profile,
@@ -148,30 +148,37 @@ def initiate_call(
         ).exists()
 
         if not has_active_booking:
-            from apps.finance.models import CallAuthorization
-            from apps.finance.services.pay_per_call import create_call_pre_authorization
+            if not getattr(coach_profile, 'is_per_minute_active', True):
+                raise ValidationError({
+                    "detail": "This coach has currently turned off pay-per-minute calls.",
+                    "code": "pay_per_minute_disabled",
+                })
 
-            # Look for an unassigned valid authorization created for this coach
-            call_auth = CallAuthorization.objects.filter(
-                user=caller,
-                coach=coach_profile,
-                call__isnull=True,
-                status__in=[CallAuthorization.AuthStatus.AUTHORIZED, CallAuthorization.AuthStatus.REAUTHORIZED]
-            ).order_by('-created_at').first()
+            if getattr(coach_profile, 'per_minute_rate', Decimal('0.00')) > Decimal('0.00'):
+                from apps.finance.models import CallAuthorization
+                from apps.finance.services.pay_per_call import create_call_pre_authorization
 
-            if not call_auth:
-                payment_profile = getattr(caller, 'payment_profile', None)
-                if payment_profile and payment_profile.default_payment_method_id:
-                    call_auth = create_call_pre_authorization(caller, coach_profile.id, duration_minutes=15)
-                else:
-                    required_amount = (Decimal(15) * coach_profile.per_minute_rate).quantize(Decimal('0.01'))
-                    raise ValidationError({
-                        "detail": f"Pre-authorization of ${required_amount:.2f} (15 minutes) is required before calling this coach.",
-                        "code": "pre_authorization_required",
-                        "coach_id": str(coach_profile.id),
-                        "per_minute_rate": str(coach_profile.per_minute_rate),
-                        "required_amount": str(required_amount)
-                    })
+                # Look for an unassigned valid authorization created for this coach
+                call_auth = CallAuthorization.objects.filter(
+                    user=caller,
+                    coach=coach_profile,
+                    call__isnull=True,
+                    status__in=[CallAuthorization.AuthStatus.AUTHORIZED, CallAuthorization.AuthStatus.REAUTHORIZED]
+                ).order_by('-created_at').first()
+
+                if not call_auth:
+                    payment_profile = getattr(caller, 'payment_profile', None)
+                    if payment_profile and payment_profile.default_payment_method_id:
+                        call_auth = create_call_pre_authorization(caller, coach_profile.id, duration_minutes=15)
+                    else:
+                        required_amount = (Decimal(15) * coach_profile.per_minute_rate).quantize(Decimal('0.01'))
+                        raise ValidationError({
+                            "detail": f"Pre-authorization of ${required_amount:.2f} (15 minutes) is required before calling this coach.",
+                            "code": "pre_authorization_required",
+                            "coach_id": str(coach_profile.id),
+                            "per_minute_rate": str(coach_profile.per_minute_rate),
+                            "required_amount": str(required_amount)
+                        })
 
     call_id = uuid.uuid4()
     channel_name = f"call_{call_id.hex}"
