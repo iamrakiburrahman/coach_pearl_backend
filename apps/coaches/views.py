@@ -19,6 +19,8 @@ from .serializers import (
     AvailableSlotSerializer,
     BookServiceSerializer,
     BookingReceiptSerializer,
+    ConfirmBookingPaymentSerializer,
+    ConfirmBookingResponseSerializer,
     BookingSessionSerializer,
     CoachEarningStatsSerializer,
     MonthlyEarningQuerySerializer,
@@ -42,7 +44,7 @@ from .serializers import (
     RescheduleRejectSerializer
 )
 from .services import coaches as coach_service
-from .services.bookings import get_available_slots, initiate_booking, get_upcoming_sessions, complete_booking_session
+from .services.bookings import get_available_slots, initiate_booking, confirm_booking_payment, get_upcoming_sessions, complete_booking_session
 from .services.reschedule import (
     create_coach_reschedule_request,
     get_coach_reschedule_requests,
@@ -424,11 +426,32 @@ class BookServiceView(generics.CreateAPIView):
             user=request.user,
             service_id=service_id,
             selected_date=selected_date,
-            start_time=start_time
+            start_time=start_time,
+            payment_mode=serializer.validated_data.get('payment_mode', 'checkout_session'),
         )
 
         response_serializer = self.get_serializer(booking_data)
         return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+
+
+class ConfirmBookingPaymentView(generics.GenericAPIView):
+    """
+    POST /api/v1/coaches/services/book/confirm/
+    Verify and confirm a PENDING booking after Stripe PaymentSheet or Checkout completion.
+    """
+    permission_classes = [IsUser]
+    serializer_class = ConfirmBookingPaymentSerializer
+
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        result = confirm_booking_payment(
+            user=request.user,
+            booking_id=serializer.validated_data['booking_id'],
+        )
+        response_serializer = ConfirmBookingResponseSerializer(result)
+        return Response(response_serializer.data, status=status.HTTP_200_OK)
 
 
 class UpcomingSessionsListView(generics.ListAPIView):

@@ -31,6 +31,7 @@ urlpatterns = [
     path('services/bulk/', views.ServiceBulkSaveView.as_view(), name='coach-service-bulk'),
     path('services/available-slots/', views.AvailableSlotsListView.as_view(), name='available-slots'),
     path('services/book/', views.BookServiceView.as_view(), name='book-service'),
+    path('services/book/confirm/', views.ConfirmBookingPaymentView.as_view(), name='confirm-book-service'),
     path('services/<uuid:id>/', views.ServiceDestroyView.as_view(), name='coach-service-detail'),
     
     path('stats/earning/', views.CoachEarningStatsView.as_view(), name='coach-earning-stats'),

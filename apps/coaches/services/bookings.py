@@ -191,7 +191,13 @@ def get_available_slots(service_id: uuid.UUID, selected_date: datetime.date) -> 
     return available_slots
 
 
-def initiate_booking(user, service_id: uuid.UUID, selected_date: datetime.date, start_time: datetime.time) -> dict:
+def initiate_booking(
+    user,
+    service_id: uuid.UUID,
+    selected_date: datetime.date,
+    start_time: datetime.time,
+    payment_mode: str = 'checkout_session',
+) -> dict:
     """
     Validates slot availability for a user and registers:
     1. A Schedule object.
@@ -317,7 +323,7 @@ def initiate_booking(user, service_id: uuid.UUID, selected_date: datetime.date, 
             paid_at=None
         )
 
-    # 8. Create real Stripe Checkout Session
+    # 8. Create real Stripe payment (PaymentSheet PaymentIntent or Checkout Session)
     frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000') or 'http://localhost:3000'
     frontend_url = frontend_url.rstrip('/')
 
@@ -327,40 +333,63 @@ def initiate_booking(user, service_id: uuid.UUID, selected_date: datetime.date, 
     try:
         stripe_client = get_stripe_client()
         coach_title = coach.name or (coach.user.email if hasattr(coach, 'user') else "Coach")
-        checkout_session = stripe_client.checkout.Session.create(
-            payment_method_types=['card'],
-            mode='payment',
-            line_items=[{
-                'price_data': {
-                    'currency': 'usd',
-                    'product_data': {
-                        'name': f"Coaching Session: {service.title} with {coach_title}",
-                        'description': f"Duration: {service.duration} mins on {selected_date.strftime('%Y-%m-%d')} at {start_time.strftime('%H:%M')}"
-                    },
-                    'unit_amount': int(service.price * 100),
+        if payment_mode == 'payment_sheet':
+            intent = stripe_client.PaymentIntent.create(
+                amount=int(price_decimal * 100),
+                currency='usd',
+                receipt_email=user.email,
+                description=f"Coaching Session: {service.title} with {coach_title}",
+                automatic_payment_methods={'enabled': True},
+                metadata={
+                    'booking_id': str(booking.id),
+                    'user_id': str(user.id),
+                    'coach_id': str(coach.id),
+                    'transaction_id': transaction_id,
+                    'type': 'booking',
                 },
-                'quantity': 1,
-            }],
-            customer_email=user.email,
-            client_reference_id=str(booking.id),
-            metadata={
-                'booking_id': str(booking.id),
-                'user_id': str(user.id),
-                'coach_id': str(coach.id),
-                'transaction_id': transaction_id,
-                'type': 'booking'
-            },
-            success_url=f"{frontend_url}/user/bookings/success?session_id={{CHECKOUT_SESSION_ID}}&booking_id={booking.id}",
-            cancel_url=f"{frontend_url}/user/bookings/cancel?booking_id={booking.id}",
-        )
-        transaction_id = checkout_session.id
-        payment_link = checkout_session.url or payment_link
+            )
+            transaction_id = intent.id
+            payment_link = intent.client_secret
+        else:
+            checkout_session = stripe_client.checkout.Session.create(
+                payment_method_types=['card'],
+                mode='payment',
+                line_items=[{
+                    'price_data': {
+                        'currency': 'usd',
+                        'product_data': {
+                            'name': f"Coaching Session: {service.title} with {coach_title}",
+                            'description': f"Duration: {service.duration} mins on {selected_date.strftime('%Y-%m-%d')} at {start_time.strftime('%H:%M')}"
+                        },
+                        'unit_amount': int(service.price * 100),
+                    },
+                    'quantity': 1,
+                }],
+                customer_email=user.email,
+                client_reference_id=str(booking.id),
+                metadata={
+                    'booking_id': str(booking.id),
+                    'user_id': str(user.id),
+                    'coach_id': str(coach.id),
+                    'transaction_id': transaction_id,
+                    'type': 'booking'
+                },
+                success_url=f"{frontend_url}/user/bookings/success?session_id={{CHECKOUT_SESSION_ID}}&booking_id={booking.id}",
+                cancel_url=f"{frontend_url}/user/bookings/cancel?booking_id={booking.id}",
+            )
+            transaction_id = checkout_session.id
+            payment_link = checkout_session.url or payment_link
+
         payment.transaction_id = transaction_id
         payment.save(update_fields=['transaction_id'])
     except Exception as e:
         if getattr(settings, 'STRIPE_SECRET_KEY', '').startswith(('sk_test_mock', 'mock')):
-            transaction_id = f"cs_mock_{uuid.uuid4().hex}"
-            payment_link = f"https://checkout.stripe.com/pay/{transaction_id}"
+            if payment_mode == 'payment_sheet':
+                transaction_id = f"pi_mock_{uuid.uuid4().hex}"
+                payment_link = f"{transaction_id}_secret_mock"
+            else:
+                transaction_id = f"cs_mock_{uuid.uuid4().hex}"
+                payment_link = f"https://checkout.stripe.com/pay/{transaction_id}"
             payment.transaction_id = transaction_id
             payment.save(update_fields=['transaction_id'])
         else:
@@ -372,6 +401,59 @@ def initiate_booking(user, service_id: uuid.UUID, selected_date: datetime.date, 
         "currency": "USD",
         "payment_status": "PENDING",
         "payment_link": payment_link
+    }
+
+
+def confirm_booking_payment(user, booking_id: uuid.UUID) -> dict:
+    """
+    Verifies a PENDING booking's Stripe payment (PaymentIntent or Checkout Session)
+    directly with Stripe and marks the booking CONFIRMED & payment SUCCEEDED
+    immediately once Stripe confirms payment succeeded.
+    """
+    from apps.finance.models import ServicePayment
+    from apps.finance.services.stripe_utils import get_stripe, is_mock_stripe
+    from apps.finance.services.webhooks import process_mock_payment_webhook
+
+    booking = get_object_or_404(BookingSession, id=booking_id, user=user)
+    payment = ServicePayment.objects.filter(booking=booking).order_by('-created_at').first()
+    if not payment:
+        raise serializers.ValidationError({"detail": "No payment record found for this booking."})
+
+    if booking.status == 'CONFIRMED' and payment.status == 'SUCCEEDED':
+        return {
+            "booking_id": booking.id,
+            "status": booking.status,
+            "payment_status": payment.status,
+        }
+
+    tx_id = (payment.transaction_id or '').strip()
+    if not tx_id:
+        raise serializers.ValidationError({"detail": "Missing payment transaction reference."})
+
+    paid = False
+    if is_mock_stripe() or tx_id.startswith(('pi_mock_', 'cs_mock_')):
+        paid = True
+    else:
+        st = get_stripe()
+        try:
+            if tx_id.startswith('pi_'):
+                pi = st.PaymentIntent.retrieve(tx_id)
+                paid = getattr(pi, 'status', None) == 'succeeded'
+            elif tx_id.startswith('cs_'):
+                cs = st.checkout.Session.retrieve(tx_id)
+                paid = getattr(cs, 'payment_status', None) == 'paid'
+        except Exception as e:
+            raise serializers.ValidationError({"stripe_error": f"Unable to verify booking payment: {str(e)}"})
+
+    if paid:
+        process_mock_payment_webhook(transaction_id=tx_id, status='SUCCEEDED')
+        booking.refresh_from_db()
+        payment.refresh_from_db()
+
+    return {
+        "booking_id": booking.id,
+        "status": booking.status,
+        "payment_status": payment.status,
     }
 
 

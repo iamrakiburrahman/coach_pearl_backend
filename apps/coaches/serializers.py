@@ -255,12 +255,27 @@ class BookServiceSerializer(serializers.Serializer):
     service_id = serializers.UUIDField(required=True)
     date = serializers.DateField(required=True)
     start_time = serializers.TimeField(required=True)
+    payment_mode = serializers.ChoiceField(
+        choices=['checkout_session', 'payment_sheet'],
+        default='checkout_session',
+        required=False,
+    )
 
     def validate_date(self, value):
         from django.utils.timezone import now
         if value < now().date():
             raise serializers.ValidationError("Booking date must be today or in the future.")
         return value
+
+
+class ConfirmBookingPaymentSerializer(serializers.Serializer):
+    booking_id = serializers.UUIDField(required=True)
+
+
+class ConfirmBookingResponseSerializer(serializers.Serializer):
+    booking_id = serializers.UUIDField(read_only=True)
+    status = serializers.CharField(max_length=50, read_only=True)
+    payment_status = serializers.CharField(max_length=50, read_only=True)
 
 
 class BookingReceiptSerializer(serializers.Serializer):
