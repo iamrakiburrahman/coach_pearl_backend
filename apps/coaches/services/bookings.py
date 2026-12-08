@@ -281,6 +281,18 @@ def initiate_booking(
 
     for booking in bookings:
         if max(start_dt, booking.schedule.start_time) < min(end_dt, booking.schedule.end_time):
+            # If the same user has an unpaid PENDING booking for this exact slot
+            # (e.g. they cancelled or retried PaymentSheet), release it so they can retry.
+            if (
+                booking.user_id == user.id
+                and booking.status.upper() == 'PENDING'
+                and booking.schedule.start_time == start_dt
+                and booking.schedule.end_time == end_dt
+            ):
+                booking.status = 'CANCELLED'
+                booking.cancellation_reason = 'Superseded by retry checkout'
+                booking.save(update_fields=['status', 'cancellation_reason'])
+                continue
             raise serializers.ValidationError("The selected slot overlaps with an existing booking.")
 
     # 7. Create objects in database
@@ -339,7 +351,7 @@ def initiate_booking(
                 currency='usd',
                 receipt_email=user.email,
                 description=f"Coaching Session: {service.title} with {coach_title}",
-                automatic_payment_methods={'enabled': True},
+                payment_method_types=['card'],
                 metadata={
                     'booking_id': str(booking.id),
                     'user_id': str(user.id),
@@ -455,6 +467,67 @@ def confirm_booking_payment(user, booking_id: uuid.UUID) -> dict:
         "status": booking.status,
         "payment_status": payment.status,
     }
+
+
+def send_upcoming_session_reminders(minutes_before: int = 15) -> int:
+    """
+    Finds CONFIRMED upcoming sessions starting within `minutes_before` minutes
+    that haven't had a reminder sent yet, creates Notification records for both
+    the client user and the coach, and marks `reminder_sent=True`.
+    """
+    from apps.main.models import Notification
+
+    current_time = now()
+    window_end = current_time + datetime.timedelta(minutes=minutes_before)
+
+    sent_count = 0
+    with transaction.atomic():
+        upcoming_bookings = (
+            BookingSession.objects.select_for_update(skip_locked=True)
+            .select_related('coach', 'coach__user', 'user', 'user__profile', 'service', 'schedule')
+            .filter(
+                status='CONFIRMED',
+                reminder_sent=False,
+                schedule__start_time__gt=current_time,
+                schedule__start_time__lte=window_end,
+            )
+        )
+
+        for booking in upcoming_bookings:
+            mins_left = max(1, int((booking.schedule.start_time - current_time).total_seconds() // 60) + 1)
+            service_title = booking.service.title if booking.service else "Coaching Session"
+
+            coach_name = (
+                booking.coach.name
+                or (booking.coach.user.username if booking.coach and booking.coach.user else None)
+                or (booking.coach.user.email.split('@')[0] if booking.coach and booking.coach.user else "your coach")
+            )
+            user_profile = getattr(booking.user, 'profile', None)
+            client_name = (
+                (user_profile.full_name if user_profile and user_profile.full_name else None)
+                or booking.user.username
+                or booking.user.email.split('@')[0]
+            )
+
+            Notification.objects.create(
+                user=booking.user,
+                title="Upcoming Session Reminder",
+                body=f"Your session '{service_title}' with {coach_name} starts in {mins_left} minute(s).",
+                type="SESSION_REMINDER",
+            )
+            if booking.coach and booking.coach.user:
+                Notification.objects.create(
+                    user=booking.coach.user,
+                    title="Upcoming Session Reminder",
+                    body=f"Your session '{service_title}' with {client_name} starts in {mins_left} minute(s).",
+                    type="SESSION_REMINDER",
+                )
+
+            booking.reminder_sent = True
+            booking.save(update_fields=['reminder_sent'])
+            sent_count += 1
+
+    return sent_count
 
 
 

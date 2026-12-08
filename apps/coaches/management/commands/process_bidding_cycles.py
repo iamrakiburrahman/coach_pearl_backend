@@ -4,6 +4,7 @@ import time
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 from apps.dashboard.services.bidding_management import ensure_bidding_cycle_up_to_date
+from apps.coaches.services.bookings import send_upcoming_session_reminders
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,10 @@ class Command(BaseCommand):
 
         if not run_loop:
             changed = ensure_bidding_cycle_up_to_date(force_check=force_check)
+            reminders = send_upcoming_session_reminders(minutes_before=15)
             msg = "Bidding cycle rolled over." if changed else "No expired bidding cycles."
+            if reminders:
+                msg += f" Sent {reminders} session reminder(s)."
             self.stdout.write(self.style.SUCCESS(msg))
             return
 
@@ -63,6 +67,9 @@ class Command(BaseCommand):
                 changed = ensure_bidding_cycle_up_to_date(force_check=force_check)
                 if changed:
                     self.stdout.write(self.style.SUCCESS("Bidding cycle rolled over."))
+                reminders = send_upcoming_session_reminders(minutes_before=15)
+                if reminders:
+                    self.stdout.write(self.style.SUCCESS(f"Sent {reminders} session reminder(s)."))
             except Exception as exc:
                 logger.exception("Error while processing bidding cycles: %s", exc)
                 self.stderr.write(self.style.ERROR(f"Error processing bidding cycles: {exc}"))

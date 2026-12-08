@@ -150,6 +150,7 @@ class BookingSession(models.Model):
     notes = models.TextField(blank=True, null=True)
     cancellation_reason = models.TextField(blank=True, null=True)
     cancelled_at = models.DateTimeField(blank=True, null=True)
+    reminder_sent = models.BooleanField(default=False, db_index=True)
     booked_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
