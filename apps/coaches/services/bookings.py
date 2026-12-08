@@ -533,12 +533,12 @@ def send_upcoming_session_reminders(minutes_before: int = 15) -> int:
 
 def get_upcoming_sessions(coach_profile):
     """
-    Returns upcoming booking sessions for a coach (CONFIRMED or PENDING, schedule starts in the future).
+    Returns upcoming confirmed booking sessions for a coach (CONFIRMED only, not yet ended).
     """
     return BookingSession.objects.filter(
         coach=coach_profile,
-        status__in=['CONFIRMED', 'PENDING'],
-        schedule__start_time__gte=now()
+        status='CONFIRMED',
+        schedule__end_time__gte=now()
     ).select_related('user', 'service', 'schedule').order_by('schedule__start_time')
 
 
@@ -557,8 +557,8 @@ def get_user_sessions(user, session_filter=None):
 
     if session_filter == 'upcoming':
         queryset = queryset.filter(
-            status__in=['CONFIRMED', 'PENDING'],
-            schedule__start_time__gte=now()
+            status='CONFIRMED',
+            schedule__end_time__gte=now()
         )
     elif session_filter == 'completed':
         queryset = queryset.filter(status='COMPLETED')
