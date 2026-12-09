@@ -157,7 +157,7 @@ class GroupReportSerializer(serializers.ModelSerializer):
             'post', 'post_id', 'reason', 'details', 'status', 'resolution_message',
             'created_at', 'resolved_at'
         ]
-        read_only_fields = ['id', 'group', 'reporter', 'post_id', 'status', 'resolution_message', 'created_at', 'resolved_at']
+        read_only_fields = ['id', 'group', 'reporter', 'post', 'post_id', 'status', 'resolution_message', 'created_at', 'resolved_at']
 
 
 class GroupInviteSerializer(serializers.ModelSerializer):

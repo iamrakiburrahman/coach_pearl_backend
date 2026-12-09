@@ -217,7 +217,24 @@ class GroupPostRetrieveUpdateDestroyView(generics.RetrieveUpdateDestroyAPIView):
         return GroupPost.objects.all()
 
     def get_object(self):
-        obj = super().get_object()
+        from django.http import Http404
+        lookup_val = self.kwargs.get(self.lookup_field)
+        obj = (
+            GroupPost.objects.select_related('group', 'post', 'post__user')
+            .filter(pk=lookup_val)
+            .first()
+        )
+        if not obj:
+            obj = (
+                GroupPost.objects.select_related('group', 'post', 'post__user')
+                .filter(group__reports__post_id=lookup_val)
+                .first()
+                or GroupPost.objects.select_related('group', 'post', 'post__user')
+                .filter(post_id=lookup_val)
+                .first()
+            )
+        if not obj:
+            raise Http404("No GroupPost matches the given query.")
         group = obj.group
         # User must be member of the group
         is_member = group.memberships.filter(user=self.request.user).exists()

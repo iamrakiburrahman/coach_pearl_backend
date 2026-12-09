@@ -113,6 +113,7 @@ class UserManagementStatsSerializer(serializers.Serializer):
     blocked = serializers.IntegerField()
 
 
+from django.core.exceptions import ObjectDoesNotExist
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 class AdminTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -126,17 +127,17 @@ class AdminTokenObtainPairSerializer(TokenObtainPairSerializer):
                     'detail': 'Admin users only are allowed to login through this endpoint.',
                     'code': 'ADMIN_LOGIN_ONLY'
                 })
-        except User.DoesNotExist:
+        except ObjectDoesNotExist:
             pass
 
-        data = super().validate(attrs)
+        data = dict(super().validate(attrs))
         if not isinstance(self.user, User):
             raise serializers.ValidationError({'detail': 'Authentication failed.'})
         role = self.user.role
         if role is None:
             role = str(User.Roles.ADMIN) if (self.user.is_staff or self.user.is_superuser) else ''
-        data['role'] = role
-        data['email'] = self.user.email
+        data['role'] = str(role)
+        data['email'] = str(self.user.email)
         return data
 
 class UserDetailOverviewSerializer(serializers.Serializer):
@@ -804,11 +805,28 @@ class DashboardReportSerializer(serializers.ModelSerializer):
         target_id = obj.target_id
         request = self.context.get('request')
 
-        # 1. Post Target
-        if target_source == 'POST' and target_id:
+        # 1. Post Target (also resolve legacy reports with "Reported from post <uuid>" in details)
+        resolved_post_id = target_id if target_source == 'POST' and target_id else None
+        if not resolved_post_id and target_source in ['USER', 'OTHER', ''] and obj.details:
+            import re
+            match = re.search(r'Reported from post\s+([0-9a-fA-F-]{8,})', str(obj.details), re.IGNORECASE)
+            if match:
+                resolved_post_id = match.group(1).strip()
+
+        if resolved_post_id:
             try:
                 from apps.social.models import Post
-                post = Post.objects.select_related('user', 'user__profile').prefetch_related('media').filter(id=target_id).first()
+                post = Post.objects.select_related('user', 'user__profile').prefetch_related('media').filter(id=resolved_post_id).first()
+                if not post:
+                    from apps.groups.models import GroupPost
+                    gp = (
+                        GroupPost.objects.select_related('post', 'post__user', 'post__user__profile')
+                        .prefetch_related('post__media')
+                        .filter(id=resolved_post_id)
+                        .first()
+                    )
+                    if gp:
+                        post = gp.post
                 if post:
                     author_user = post.user
                     author_name = "Anonymous"
