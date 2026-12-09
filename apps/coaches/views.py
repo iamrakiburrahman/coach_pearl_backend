@@ -311,8 +311,9 @@ class CoachListView(generics.ListAPIView):
 class CoachProfileDetailView(generics.RetrieveAPIView):
     """
     GET /api/v1/coaches/profile/<uuid:id>/ - Retrieve any coach's profile by their user ID.
+    Publicly readable so deep-linked guests can preview a coach before signing up.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
     serializer_class = CoachProfileSerializer
 
     def get_object(self):
@@ -322,10 +323,11 @@ class CoachProfileDetailView(generics.RetrieveAPIView):
         user_id = self.kwargs.get('id')
         coach_profile = get_object_or_404(CoachProfile, user_id=user_id)
 
-        if is_blocked_bidirectional(self.request.user, coach_profile.user):
+        is_authenticated = bool(self.request.user and self.request.user.is_authenticated)
+        if is_authenticated and is_blocked_bidirectional(self.request.user, coach_profile.user):
             raise Http404("No CoachProfile matches the given query.")
 
-        if self.request.user != coach_profile.user:
+        if not is_authenticated or self.request.user != coach_profile.user:
             if not coach_profile.verified or coach_profile.status != CoachProfile.CoachStatus.APPROVED or not coach_profile.user.is_active:
                 raise Http404("No CoachProfile matches the given query.")
 
@@ -384,7 +386,7 @@ class AvailableSlotsListView(generics.GenericAPIView):
     - service_id (UUID): UUID of the Service
     - date (YYYY-MM-DD): The date to check availability for (must be today or future date)
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
     serializer_class = AvailableSlotSerializer
 
     def get(self, request, *args, **kwargs):
