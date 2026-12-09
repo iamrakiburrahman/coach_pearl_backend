@@ -483,7 +483,7 @@ def send_upcoming_session_reminders(minutes_before: int = 15) -> int:
     sent_count = 0
     with transaction.atomic():
         upcoming_bookings = (
-            BookingSession.objects.select_for_update(skip_locked=True)
+            BookingSession.objects.select_for_update(skip_locked=True, of=('self',))
             .select_related('coach', 'coach__user', 'user', 'user__profile', 'service', 'schedule')
             .filter(
                 status='CONFIRMED',
