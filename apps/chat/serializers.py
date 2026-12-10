@@ -16,7 +16,7 @@ class SimpleParticipantSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ['id', 'email', 'role', 'full_name', 'avatar', 'per_text_rate']
+        fields = ['id', 'email', 'role', 'full_name', 'avatar', 'per_text_rate', 'is_online', 'last_online']
 
     def get_per_text_rate(self, obj):
         if obj.role == 'coach':
