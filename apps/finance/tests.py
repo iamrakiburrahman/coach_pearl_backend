@@ -559,6 +559,12 @@ class PayPerCallAndTextAPITests(APITestCase):
         self.assertTrue(attach_res.data["has_payment_method"])
         self.assertEqual(attach_res.data["payment_method_id"], "pm_mock_visa_1234")
 
+        # 3. Remove default card
+        del_res = self.client.delete(reverse('payment-method-detail'))
+        self.assertEqual(del_res.status_code, status.HTTP_200_OK)
+        self.assertFalse(del_res.data["has_payment_method"])
+        self.assertIsNone(del_res.data["payment_method_id"])
+
     @patch('apps.finance.services.stripe_utils.get_stripe')
     @patch('apps.finance.services.stripe_utils.is_mock_stripe', return_value=False)
     @patch('apps.finance.services.payment_method.is_mock_stripe', return_value=False)
@@ -688,17 +694,18 @@ class PayPerCallAndTextAPITests(APITestCase):
         self.assertEqual(Decimal(str(auth_res.data["authorized_amount"])), Decimal('20.00'))
         self.assertEqual(auth_res.data["status"], "AUTHORIZED")
 
-        # User texts Coach 1 ($1.50 per text) twice
+        # User texts Coach 1 ($1.50 per character) twice with 1-char and 2-char messages -> $4.50?
+        # Keep total $3.00 for Coach 1 (two 1-char messages) and $2.00 for Coach 2 (one 1-char message)
         conv1 = get_or_create_direct_conversation(self.client_user, self.coach_user_1)
-        create_message(self.client_user, conv1, "Hello Coach 1 message 1")
-        create_message(self.client_user, conv1, "Hello Coach 1 message 2")
+        create_message(self.client_user, conv1, "A")
+        create_message(self.client_user, conv1, "B")
 
         # Coach 1 replies back to user (Free!)
         create_message(self.coach_user_1, conv1, "Reply from Coach 1 is free!")
 
-        # User texts Coach 2 ($2.00 per text) once
+        # User texts Coach 2 ($2.00 per character) with 1 char ("C") -> $2.00
         conv2 = get_or_create_direct_conversation(self.client_user, self.coach_user_2)
-        create_message(self.client_user, conv2, "Hello Coach 2 message 1")
+        create_message(self.client_user, conv2, "C")
 
         text_auth = TextAuthorization.objects.get(id=auth_res.data["id"])
         # Total used: 2 * 1.50 + 1 * 2.00 = 5.00
@@ -732,6 +739,23 @@ class PayPerCallAndTextAPITests(APITestCase):
         tx2 = w2.transactions.filter(transaction_type=WalletTransaction.TransactionType.TEXT_EARNING).first()
         self.assertIsNotNone(tx2)
         self.assertEqual(tx2.amount, Decimal('1.60'))
+
+    def test_pay_per_text_charges_per_character(self):
+        from decimal import Decimal
+        from apps.chat.services.chat import get_or_create_direct_conversation, create_message
+        from apps.finance.models import TextAuthorization
+
+        self.client.post(reverse('payment-method-detail'), {"payment_method_id": "pm_mock_test_char"})
+        auth_res = self.client.post(reverse('pay-per-text-authorize'), {"hold_amount": "30.00"})
+        self.assertEqual(auth_res.status_code, status.HTTP_201_CREATED)
+
+        conv1 = get_or_create_direct_conversation(self.client_user, self.coach_user_1)
+        # 5 characters * $1.50/char = $7.50
+        create_message(self.client_user, conv1, "Hello")
+
+        text_auth = TextAuthorization.objects.get(id=auth_res.data["id"])
+        self.assertEqual(text_auth.used_amount, Decimal('7.50'))
+        self.assertEqual(text_auth.remaining_amount, Decimal('22.50'))
 
 
 class DiscountFeatureTests(APITestCase):

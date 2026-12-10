@@ -101,15 +101,18 @@ def get_coach_message_eligibility(coach_user, recipient_user, conversation=None)
             "cold_message_credits": credit_balance,
         }
 
-    has_messages = bool(conversation and conversation.messages.exists())
+    has_user_replied = bool(
+        conversation and conversation.messages.filter(sender=recipient_user).exists()
+    )
     is_paid_client = has_paid_client_relationship(coach_profile, recipient_user)
     from apps.finance.services.entitlements import has_unlimited_cold_start_messages
     unlimited_cold = has_unlimited_cold_start_messages(coach_user)
-    requires_cold_credit = not has_messages and not is_paid_client and not unlimited_cold
+    requires_cold_credit = not has_user_replied and not is_paid_client and not unlimited_cold
 
     return {
         "is_paid_client": is_paid_client,
-        "has_existing_conversation": has_messages,
+        "has_existing_conversation": has_user_replied,
+        "has_user_replied": has_user_replied,
         "requires_cold_credit": requires_cold_credit,
         "has_unlimited_cold_credits": unlimited_cold,
         "cold_message_credits": credit_balance,
@@ -130,7 +133,7 @@ def charge_coach_cold_credit_if_needed(sender, recipient, conversation) -> bool:
     if not coach_profile:
         return False
 
-    if conversation is not None and conversation.messages.exists():
+    if conversation is not None and conversation.messages.filter(sender=recipient).exists():
         return False
 
     if has_paid_client_relationship(coach_profile, recipient):

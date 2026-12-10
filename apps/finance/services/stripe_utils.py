@@ -155,6 +155,11 @@ def create_stripe_pre_authorization(
             "currency": "usd",
             "customer": customer_id,
             "capture_method": "manual",
+            "payment_method_options": {
+                "card": {
+                    "request_incremental_authorization": "if_available",
+                }
+            },
             "metadata": metadata or {},
             "description": description or "Coach Pearl Pre-Authorization",
         }
@@ -163,7 +168,15 @@ def create_stripe_pre_authorization(
             kwargs["confirm"] = True
             kwargs["off_session"] = True
 
-        pi = st.PaymentIntent.create(**kwargs)
+        try:
+            pi = st.PaymentIntent.create(**kwargs)
+        except Exception as inc_err:
+            err_msg = str(inc_err).lower()
+            if "not eligible for the requested card features" in err_msg or "request_incremental_authorization" in err_msg:
+                kwargs.pop("payment_method_options", None)
+                pi = st.PaymentIntent.create(**kwargs)
+            else:
+                raise
         return {
             "id": pi.id,
             "client_secret": pi.client_secret,
@@ -172,6 +185,39 @@ def create_stripe_pre_authorization(
         }
     except Exception as e:
         raise serializers.ValidationError({"stripe_error": f"Pre-authorization failed: {str(e)}"})
+
+
+def increment_stripe_pre_authorization(
+    payment_intent_id: str,
+    new_amount_cents: int,
+) -> Dict[str, Any]:
+    """
+    Increases the authorized amount on an existing manual-capture PaymentIntent
+    using Stripe Incremental Authorization so multiple usages can be settled
+    in a single capture.
+    """
+    if is_mock_stripe() or payment_intent_id.startswith('pi_mock_'):
+        return {
+            "id": payment_intent_id,
+            "status": "requires_capture",
+            "amount": new_amount_cents,
+        }
+
+    st = get_stripe()
+    try:
+        pi = st.PaymentIntent.increment_authorization(
+            payment_intent_id,
+            amount=new_amount_cents,
+        )
+        return {
+            "id": pi.id,
+            "status": pi.status,
+            "amount": pi.amount,
+        }
+    except Exception as e:
+        raise serializers.ValidationError({
+            "stripe_error": f"Incremental authorization failed: {str(e)}"
+        })
 
 
 def capture_stripe_pre_authorization(payment_intent_id: str, amount_cents: int) -> Dict[str, Any]:

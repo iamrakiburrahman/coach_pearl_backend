@@ -13,6 +13,7 @@ from apps.coaches.services.wallet import credit_text_earning
 from apps.finance.services.payment_method import get_or_create_user_payment_profile
 from apps.finance.services.stripe_utils import (
     create_stripe_pre_authorization,
+    increment_stripe_pre_authorization,
     capture_stripe_pre_authorization,
     cancel_stripe_pre_authorization,
     sync_pending_payment_intent_authorization,
@@ -47,10 +48,10 @@ def get_active_text_authorization(user) -> Optional[TextAuthorization]:
 
 def get_or_create_daily_text_authorization(
     user,
-    hold_amount: Decimal = Decimal('10.00')
+    hold_amount: Decimal = Decimal('30.00')
 ) -> TextAuthorization:
     """
-    Authorizes a fixed amount (e.g. $10 or $20) for the user to send text messages today.
+    Authorizes a fixed amount (default $30 USD) for the user to send text messages today.
     The hold is valid until the end of the day (23:59:59 in local/UTC time).
     """
     active_auth = get_active_text_authorization(user)
@@ -137,11 +138,23 @@ def record_text_message_usage(sender, recipient, message_obj, conversation=None)
     if rate <= Decimal('0.00'):
         return None
 
+    message_text = getattr(message_obj, 'message', '') or ''
+    char_count = len(message_text)
+    if char_count <= 0:
+        return None
+
+    message_cost = (rate * Decimal(char_count)).quantize(Decimal('0.01'))
+    if message_cost <= Decimal('0.00'):
+        return None
+
     with transaction.atomic():
         # Retrieve or auto-create active authorization for user
         text_auth = get_active_text_authorization(sender)
         if not text_auth:
-            text_auth = get_or_create_daily_text_authorization(sender)
+            text_auth = get_or_create_daily_text_authorization(
+                sender,
+                hold_amount=max(Decimal('30.00'), message_cost).quantize(Decimal('0.01')),
+            )
 
         if text_auth.status != TextAuthorization.AuthStatus.AUTHORIZED:
             raise serializers.ValidationError({
@@ -151,18 +164,42 @@ def record_text_message_usage(sender, recipient, message_obj, conversation=None)
 
         # Lock text_auth for concurrent updates
         text_auth = TextAuthorization.objects.select_for_update().get(id=text_auth.id)
-        if text_auth.remaining_amount < rate:
-            raise serializers.ValidationError({
-                "detail": f"Insufficient text authorization balance (${text_auth.remaining_amount:.2f} remaining, message costs ${rate:.2f}). Please authorize additional funds."
-            })
+        if text_auth.remaining_amount < message_cost:
+            shortfall = (message_cost - text_auth.remaining_amount).quantize(Decimal('0.01'))
+            top_up_amount = max(Decimal('30.00'), shortfall).quantize(Decimal('0.01'))
+            new_total_amount = (text_auth.authorized_amount + top_up_amount).quantize(Decimal('0.01'))
+            new_total_cents = int(new_total_amount * 100)
+            try:
+                increment_stripe_pre_authorization(
+                    payment_intent_id=text_auth.stripe_payment_intent_id,
+                    new_amount_cents=new_total_cents,
+                )
+                text_auth.authorized_amount = new_total_amount
+                text_auth.save(update_fields=['authorized_amount'])
+            except serializers.ValidationError:
+                # Fallback if card/issuer does not support incremental auth on this PaymentIntent
+                text_auth = get_or_create_daily_text_authorization(
+                    sender,
+                    hold_amount=top_up_amount,
+                )
+                if text_auth.status != TextAuthorization.AuthStatus.AUTHORIZED:
+                    raise serializers.ValidationError({
+                        "detail": "Text authorization is pending payment confirmation.",
+                        "client_secret": text_auth.client_secret,
+                    })
+                text_auth = TextAuthorization.objects.select_for_update().get(id=text_auth.id)
+                if text_auth.remaining_amount < message_cost:
+                    raise serializers.ValidationError({
+                        "detail": f"Insufficient text authorization balance (${text_auth.remaining_amount:.2f} remaining, message costs ${message_cost:.2f}). Please authorize additional funds."
+                    })
 
-        text_auth.used_amount += rate
+        text_auth.used_amount += message_cost
         text_auth.save(update_fields=['used_amount'])
 
         site_setting = SiteSetting.get_settings()
         comm_rate = Decimal(str(site_setting.text_commission_percentage or '0.00'))
-        platform_fee = ((rate * comm_rate) / Decimal('100.00')).quantize(Decimal('0.01'))
-        coach_earning = rate - platform_fee
+        platform_fee = ((message_cost * comm_rate) / Decimal('100.00')).quantize(Decimal('0.01'))
+        coach_earning = message_cost - platform_fee
 
         usage = TextMessageUsage.objects.create(
             text_authorization=text_auth,
@@ -170,7 +207,7 @@ def record_text_message_usage(sender, recipient, message_obj, conversation=None)
             sender=sender,
             coach=coach_profile,
             rate=rate,
-            amount=rate,
+            amount=message_cost,
             commission_rate=comm_rate,
             platform_fee=platform_fee,
             coach_earning=coach_earning,

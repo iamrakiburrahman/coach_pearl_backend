@@ -84,6 +84,43 @@ def attach_and_set_default_card(user, payment_method_id: str) -> UserPaymentProf
     return profile
 
 
+def detach_default_card(user) -> UserPaymentProfile:
+    """
+    Detaches the user's saved default payment method in Stripe and clears local card metadata.
+    """
+    profile = get_or_create_user_payment_profile(user)
+    pm_id = profile.default_payment_method_id
+
+    if pm_id and not is_mock_stripe() and not pm_id.startswith('pm_mock_'):
+        st = get_stripe()
+        try:
+            st.Customer.modify(
+                profile.stripe_customer_id,
+                invoice_settings={"default_payment_method": ""}
+            )
+        except Exception:
+            pass
+        try:
+            st.PaymentMethod.detach(pm_id)
+        except Exception:
+            pass
+
+    profile.default_payment_method_id = None
+    profile.card_brand = None
+    profile.card_last4 = None
+    profile.card_exp_month = None
+    profile.card_exp_year = None
+    profile.save(update_fields=[
+        'default_payment_method_id',
+        'card_brand',
+        'card_last4',
+        'card_exp_month',
+        'card_exp_year',
+        'updated_at'
+    ])
+    return profile
+
+
 def get_user_payment_details(user) -> Dict[str, Any]:
     """
     Returns the user's saved card summary.

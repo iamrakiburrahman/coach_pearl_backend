@@ -261,6 +261,12 @@ class PaymentMethodDetailView(generics.GenericAPIView):
         details = get_user_payment_details(request.user)
         return Response(details, status=status.HTTP_200_OK)
 
+    def delete(self, request, *args, **kwargs):
+        from .services.payment_method import detach_default_card, get_user_payment_details
+        detach_default_card(request.user)
+        details = get_user_payment_details(request.user)
+        return Response(details, status=status.HTTP_200_OK)
+
 
 class CallPreAuthorizationView(generics.GenericAPIView):
     """

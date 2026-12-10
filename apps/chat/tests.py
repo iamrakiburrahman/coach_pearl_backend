@@ -1055,11 +1055,12 @@ class CoachPaidClientMessagingTests(APITestCase):
 
         second_resp = self.client.post(self.conversations_url, {
             "recipient_id": str(self.stranger.id),
-            "message": "Second message in active conversation",
+            "message": "Second outreach message before user replies",
         })
         self.assertEqual(second_resp.status_code, status.HTTP_201_CREATED)
         wallet.refresh_from_db()
-        self.assertEqual(wallet.balance, 1)
+        # Thread is not active until the user responds or interacts, so 2nd outreach costs 1 credit.
+        self.assertEqual(wallet.balance, 0)
 
         # User -> Coach STILL enforces pay-per-text (cannot send free without card)
         self.client.force_authenticate(user=self.stranger)

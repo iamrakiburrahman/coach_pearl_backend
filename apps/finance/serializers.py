@@ -345,7 +345,7 @@ class CallAuthorizationSerializer(serializers.ModelSerializer):
 
 
 class TextPreAuthorizationRequestSerializer(serializers.Serializer):
-    hold_amount = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, default=Decimal('10.00'), min_value=Decimal('1.00'))
+    hold_amount = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, default=Decimal('30.00'), min_value=Decimal('1.00'))
 
 
 class TextAuthorizationSerializer(serializers.ModelSerializer):
