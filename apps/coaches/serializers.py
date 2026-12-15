@@ -40,12 +40,12 @@ class AvailabilitySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(f"Invalid day of week. Must be one of: {', '.join(valid_days)}")
         return value_upper
 
-    def validate(self, data):
-        start_time = data.get('start_time')
-        end_time = data.get('end_time')
+    def validate(self, attrs):
+        start_time = attrs.get('start_time')
+        end_time = attrs.get('end_time')
         if start_time and end_time and start_time >= end_time:
             raise serializers.ValidationError("Start time must be before end time.")
-        return data
+        return attrs
 
 
 class UnavailabilitySerializer(serializers.ModelSerializer):
@@ -101,6 +101,24 @@ class CoachProfileSerializer(serializers.ModelSerializer):
     def get_stripe_connected(self, obj):
         return hasattr(obj, 'stripe_account') and obj.stripe_account.details_submitted
 
+    def to_internal_value(self, data):
+        if hasattr(data, 'getlist'):
+            mutable = data.dict()
+            for field in ('specialties', 'coaching_styles'):
+                if field in data:
+                    values = [v for v in data.getlist(field) if v != '']
+                    if len(values) == 1 and values[0].startswith('['):
+                        try:
+                            import json
+                            parsed = json.loads(values[0])
+                            if isinstance(parsed, list):
+                                values = parsed
+                        except Exception:
+                            pass
+                    mutable[field] = values
+            data = mutable
+        return super().to_internal_value(data)
+
     def validate_specialties(self, value):
         if not isinstance(value, list):
             raise serializers.ValidationError("Specialties must be a list of strings.")
@@ -124,7 +142,7 @@ class CoachProfileSerializer(serializers.ModelSerializer):
     def validate_expertise_level(self, value):
         if value:
             from .models import ExpertiseLevel
-            valid_levels = set(ExpertiseLevel.objects.values_list('name', flat=True))
+            valid_levels = set(ExpertiseLevel.objects.values_list('name', flat=True))  # type: ignore[attr-defined]
             if value not in valid_levels:
                 raise serializers.ValidationError(f"'{value}' is not a valid expertise level. Valid options are: {list(valid_levels)}")
         return value
@@ -185,6 +203,8 @@ class CoachReviewSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Only users with role 'user' can review coaches.")
 
         view = self.context.get('view')
+        if view is None:
+            raise serializers.ValidationError("View context was not provided.")
         coach_user_id = view.kwargs.get('id')
         coach_profile = get_object_or_404(CoachProfile, user_id=coach_user_id)
 
@@ -198,7 +218,11 @@ class CoachReviewSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         request = self.context.get('request')
+        if not request or not request.user:
+            raise serializers.ValidationError("Authentication credentials were not provided.")
         view = self.context.get('view')
+        if view is None:
+            raise serializers.ValidationError("View context was not provided.")
         coach_user_id = view.kwargs.get('id')
 
         from .services import coaches as coach_service

@@ -110,6 +110,32 @@ class CoachOnboardingAPITest(APITestCase):
         # Check if is_profile_complete returns True now
         self.assertTrue(is_profile_complete(self.coach_user))
 
+    def test_patch_coach_profile_multipart_with_avatar_and_lists(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        self.client.force_authenticate(user=self.coach_user)
+        tiny_gif = (
+            b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00"
+            b"\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00"
+            b"\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
+        )
+        avatar = SimpleUploadedFile("coach_pic.gif", tiny_gif, content_type="image/gif")
+        response = self.client.patch(
+            self.profile_url,
+            {
+                "name": "Multipart Coach",
+                "specialties": ["Life Coaching", "Relationship Coaching"],
+                "coaching_styles": ["Empathetic & Soft"],
+                "avatar": avatar,
+            },
+            format='multipart',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.coach_profile.refresh_from_db()
+        self.assertEqual(self.coach_profile.name, "Multipart Coach")
+        self.assertEqual(self.coach_profile.specialties, ["Life Coaching", "Relationship Coaching"])
+        self.assertEqual(self.coach_profile.coaching_styles, ["Empathetic & Soft"])
+        self.assertTrue(bool(self.coach_profile.avatar))
+
     def test_invalid_specialties_and_styles(self):
         self.client.force_authenticate(user=self.coach_user)
         
@@ -2232,11 +2258,13 @@ class CoachFollowUpTests(APITestCase):
 
         option_30 = next((opt for opt in response.data if opt['value'] == '30_days'), None)
         self.assertIsNotNone(option_30)
+        assert option_30 is not None
         self.assertTrue(option_30['is_configured'])
         self.assertEqual(option_30['configured_follow_up']['message'], 'Existing 30 day message')
 
         option_7 = next((opt for opt in response.data if opt['value'] == '7_days'), None)
         self.assertIsNotNone(option_7)
+        assert option_7 is not None
         self.assertFalse(option_7['is_configured'])
 
     def test_patch_and_delete_follow_up(self):
@@ -2708,7 +2736,7 @@ class CoachRescheduleAPITest(APITestCase):
         from apps.main.models import Notification
 
         # Clear initial client-initiated request so coach can submit a fresh one
-        self.reschedule_req.status = BookingRescheduleRequest.RescheduleStatus.CANCELLED
+        self.reschedule_req.status = BookingRescheduleRequest.RescheduleStatus.CANCELLED  # type: ignore[assignment]
         self.reschedule_req.save(update_fields=['status'])
 
         target_dt = now() + datetime.timedelta(days=4)

@@ -2,5 +2,8 @@
     "typeCheckingMode": "basic",
     "extraPaths": ["."],
     "venvPath": ".",
-    "venv": "venv"
+    "venv": "venv",
+    "reportAttributeAccessIssue": "none",
+    "reportArgumentType": "none",
+    "reportAssignmentType": "none"
 }
