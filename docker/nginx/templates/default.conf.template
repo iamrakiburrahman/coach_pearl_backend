@@ -8,6 +8,10 @@ upstream django_daphne {
     server web:8000;
 }
 
+upstream nextjs_dashboard {
+    server host.docker.internal:3000;
+}
+
 # HTTP server - ACME challenge & HTTP to HTTPS redirect
 server {
     listen 80;
@@ -113,9 +117,30 @@ server {
         proxy_read_timeout 86400s; # Persistent WebSocket connection
     }
 
-    # All other HTTP requests
-    location / {
+    # Django API, Admin, Deep Links, and Well-Known verification files
+    location ~ ^/(api|admin|accounts|\.well-known|apple-app-site-association|posts|groups|group-posts|coaches|users)(/|$) {
         proxy_pass http://django_daphne;
+        proxy_http_version 1.1;
+
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port 443;
+
+        proxy_redirect off;
+        proxy_connect_timeout 60s;
+        proxy_send_timeout 60s;
+        proxy_read_timeout 60s;
+    }
+
+    # Next.js Admin Dashboard (running on host port 3000)
+    location / {
+        proxy_pass http://nextjs_dashboard;
         proxy_http_version 1.1;
 
         proxy_set_header Upgrade $http_upgrade;
