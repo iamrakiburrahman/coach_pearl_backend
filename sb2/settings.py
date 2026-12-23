@@ -148,6 +148,7 @@ else:
 REDIS_HOST = os.getenv('REDIS_HOST', '')
 REDIS_PORT = os.getenv('REDIS_PORT', '6379')
 REDIS_PASSWORD = os.getenv('REDIS_PASSWORD', '')
+redis_base_url = ""
 
 if REDIS_HOST:
     redis_auth = f":{REDIS_PASSWORD}@" if REDIS_PASSWORD else ""
