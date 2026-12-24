@@ -107,6 +107,7 @@ services:
       - "443:443"
     environment:
       - DOMAIN_NAME=${DOMAIN_NAME:-localhost}
+      - DASHBOARD_DOMAIN=${DASHBOARD_DOMAIN:-dashboard.strongerbytwo.com}
     volumes:
       - certbot_conf:/etc/letsencrypt
       - certbot_www:/var/www/certbot

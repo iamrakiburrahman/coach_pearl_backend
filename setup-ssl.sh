@@ -10,9 +10,10 @@ if [ -f .env ]; then
     export $(grep -v '^#' .env | grep -v '^[[:space:]]*$' | xargs -d '\n')
 fi
 
-DOMAIN="${DOMAIN_NAME:-$1}"
-EMAIL="${CERTBOT_EMAIL:-$2}"
+DOMAIN="${1:-$DOMAIN_NAME}"
+EMAIL="${2:-$CERTBOT_EMAIL}"
 STAGING="${CERTBOT_STAGING:-0}"
+PRIMARY_DOMAIN=$(echo "$DOMAIN" | tr ',' ' ' | awk '{print $1}')
 
 echo "========================================================"
 echo " Coach Pearl - SSL Certificate Setup with Certbot"
@@ -54,12 +55,13 @@ echo "1. Ensuring Nginx is running..."
 docker compose up -d nginx
 
 echo "2. Cleaning up any dummy certificates..."
-docker compose exec -T nginx rm -rf "/etc/letsencrypt/live/${DOMAIN}" "/etc/letsencrypt/archive/${DOMAIN}" "/etc/letsencrypt/renewal/${DOMAIN}.conf" 2>/dev/null || true
+docker compose exec -T nginx rm -rf "/etc/letsencrypt/live/${PRIMARY_DOMAIN}" "/etc/letsencrypt/archive/${PRIMARY_DOMAIN}" "/etc/letsencrypt/renewal/${PRIMARY_DOMAIN}.conf" 2>/dev/null || true
 
 echo "3. Requesting SSL certificate from Let's Encrypt via Certbot..."
 docker compose run --rm --entrypoint "certbot certonly --webroot \
     -w /var/www/certbot \
     $STAGING_FLAG \
+    --cert-name $PRIMARY_DOMAIN \
     --email $EMAIL \
     $DOMAIN_ARGS \
     --rsa-key-size 4096 \

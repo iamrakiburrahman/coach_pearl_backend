@@ -12,11 +12,11 @@ upstream nextjs_dashboard {
     server host.docker.internal:3000;
 }
 
-# HTTP server - ACME challenge & direct HTTP proxy (for IP / pre-SSL)
+# HTTP server - ACME challenge & HTTP to HTTPS redirect
 server {
     listen 80;
     listen [::]:80;
-    server_name ${DOMAIN_NAME} _;
+    server_name ${DOMAIN_NAME} ${DASHBOARD_DOMAIN};
     client_max_body_size 100M;
 
     # Let's Encrypt / ACME challenge directory
@@ -25,86 +25,13 @@ server {
         try_files $uri =404;
     }
 
-    # Static files
-    location /static/ {
-        alias /app/staticfiles/;
-        expires 30d;
-        add_header Cache-Control "public, max-age=2592000";
-        access_log off;
-    }
-
-    # Media files
-    location /media/ {
-        alias /app/media/;
-        expires 30d;
-        add_header Cache-Control "public, max-age=2592000";
-    }
-
-    # WebSocket connections (e.g. /ws/*)
-    location /ws/ {
-        proxy_pass http://django_daphne;
-        proxy_http_version 1.1;
-
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $host;
-        proxy_set_header X-Forwarded-Port $server_port;
-
-        proxy_redirect off;
-        proxy_connect_timeout 75s;
-        proxy_send_timeout 75s;
-        proxy_read_timeout 86400s;
-    }
-
-    # Django API, Admin, Deep Links, and Well-Known verification files
-    location ~ ^/(api|admin|accounts|\.well-known|apple-app-site-association|posts|groups|group-posts|coaches|users)(/|$) {
-        proxy_pass http://django_daphne;
-        proxy_http_version 1.1;
-
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $host;
-        proxy_set_header X-Forwarded-Port $server_port;
-
-        proxy_redirect off;
-        proxy_connect_timeout 60s;
-        proxy_send_timeout 60s;
-        proxy_read_timeout 60s;
-    }
-
-    # Next.js Admin Dashboard (running on host port 3000)
+    # Redirect all HTTP requests to HTTPS
     location / {
-        proxy_pass http://nextjs_dashboard;
-        proxy_http_version 1.1;
-
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $host;
-        proxy_set_header X-Forwarded-Port $server_port;
-
-        proxy_redirect off;
-        proxy_connect_timeout 60s;
-        proxy_send_timeout 60s;
-        proxy_read_timeout 60s;
+        return 301 https://$host$request_uri;
     }
 }
 
-# HTTPS server - SSL termination & reverse proxy
+# HTTPS server 1 - Backend API, Django Admin, Deep Links, WebSockets (api.strongerbytwo.com)
 server {
     listen 443 ssl;
     listen [::]:443 ssl;
@@ -187,11 +114,11 @@ server {
         proxy_redirect off;
         proxy_connect_timeout 75s;
         proxy_send_timeout 75s;
-        proxy_read_timeout 86400s; # Persistent WebSocket connection
+        proxy_read_timeout 86400s;
     }
 
-    # Django API, Admin, Deep Links, and Well-Known verification files
-    location ~ ^/(api|admin|accounts|\.well-known|apple-app-site-association|posts|groups|group-posts|coaches|users)(/|$) {
+    # All Django HTTP routes
+    location / {
         proxy_pass http://django_daphne;
         proxy_http_version 1.1;
 
@@ -210,8 +137,32 @@ server {
         proxy_send_timeout 60s;
         proxy_read_timeout 60s;
     }
+}
 
-    # Next.js Admin Dashboard (running on host port 3000)
+# HTTPS server 2 - Next.js Admin Dashboard (dashboard.strongerbytwo.com)
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name ${DASHBOARD_DOMAIN};
+    client_max_body_size 100M;
+
+    ssl_certificate /etc/letsencrypt/live/${DOMAIN_NAME}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${DOMAIN_NAME}/privkey.pem;
+
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_tickets off;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384;
+    ssl_prefer_server_ciphers off;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header X-XSS-Protection "1; mode=block" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
     location / {
         proxy_pass http://nextjs_dashboard;
         proxy_http_version 1.1;

@@ -22,9 +22,9 @@ if [ ! -f "$CERT_DIR/fullchain.pem" ] || [ ! -f "$CERT_DIR/privkey.pem" ]; then
     echo "Temporary certificate created."
 fi
 
-# Substitute DOMAIN_NAME in template
+# Substitute DOMAIN_NAME and DASHBOARD_DOMAIN in template
 mkdir -p /etc/nginx/conf.d
-envsubst '${DOMAIN_NAME}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf
+envsubst '${DOMAIN_NAME} ${DASHBOARD_DOMAIN}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf
 
 echo "Nginx configuration generated successfully."
 
